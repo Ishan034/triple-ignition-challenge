@@ -216,3 +216,13 @@ def test_parallel_sessions_on_a_cold_process():
         for t in threads:
             t.join()
     assert not errors, errors
+
+
+def test_act_page_investigation_report():
+    at = _app("Act")
+    next(b for b in at.button if b.label == "Generate investigation report").click()
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(c.value.startswith("Generated ") for c in at.caption)
+    preview = next(e for e in at.expander if e.label == "Preview")
+    assert any("## 2. Timeline" in md.value for md in preview.markdown)

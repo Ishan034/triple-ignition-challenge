@@ -73,6 +73,7 @@ try:
         suggest_roles,
         suggest_variable,
     )
+    from contamination.investigation import batch_resources, build_investigation_report
     from contamination.monitor import DEFAULT_CONFIG
     from contamination.pipeline import (
         diagnose_batch_as_of,
@@ -944,12 +945,87 @@ def page_diagnose():
     next_button("Diagnose")
 
 
+def investigation_report_section(v: BatchView) -> None:
+    """One click: the draft investigation write-up for this batch, as PDF and Markdown."""
+    with st.container(border=True):
+        st.subheader("Investigation report")
+        st.caption(
+            "A draft of the investigation write-up: summary, timeline, explanations with their "
+            "evidence, possible sources and batches at risk, checks and actions so far, next "
+            "steps, sign-off and audit trail. It uses everything recorded up to now, so "
+            "generate it again after adding check results or actions."
+        )
+        key = f"invreport_{data_dir}_{v.batch_id}_{v.as_of}"
+        if st.button("Generate investigation report", type="primary", key="gen_report"):
+            with st.spinner("Building the report…"):
+                st.session_state[key] = build_report(v)
+        built = st.session_state.get(key)
+        if built:
+            pdf, md, stamp = built
+            st.caption(f"Generated {stamp}.")
+            d1, d2 = st.columns(2)
+            d1.download_button(
+                "Download PDF",
+                pdf,
+                f"{v.batch_id}_investigation_report.pdf",
+                "application/pdf",
+                width="stretch",
+            )
+            d2.download_button(
+                "Download Markdown",
+                md,
+                f"{v.batch_id}_investigation_report.md",
+                "text/markdown",
+                width="stretch",
+            )
+            with st.expander("Preview"):
+                st.markdown(md)
+
+
+def build_report(v: BatchView) -> tuple[bytes, str, str]:
+    t = campaign_triage().set_index("batch_id")
+    priority = tuple(t.loc[v.batch_id, ["priority", "why"]]) if v.batch_id in t.index else None
+    record = batch_resources(campaign.batches, v.batch_id, kb)
+    named = None
+    if v.as_of is None:
+        tl = get_timeline(
+            data_dir, int(n_reference), budget, v.batch_id, st.session_state["investigations_csv"]
+        )
+        named = first_named(tl) if len(tl) else None
+    m = campaign.measurements
+    rep = build_investigation_report(
+        v.report,
+        scores=v.scores,
+        reference=reference,
+        measurements=m[m["batch_id"] == v.batch_id],
+        batch_record=record,
+        checks=v.inv,
+        check_names=kb.checks,
+        actions=actions(),
+        feedback=feedback(),
+        at_risk=at_risk(result.trace, set(campaign.monitored_ids)),
+        first_named=named,
+        priority=priority,
+        context={
+            "dataset": dataset if dataset != OTHER else str(data_dir),
+            "plant": plant.name if plant else "",
+            "budget": budget,
+            "n_reference": len(reference.batch_ids),
+            "reference_source": campaign.reference_source,
+            "review_status": kb.review_status,
+            "synthetic": "synthetic" in str(data_dir),
+        },
+    )
+    return rep.to_pdf(), rep.to_markdown(), pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
+
+
 def page_act():
     v = batch_view("Act")
     report, batch_id = v.report, v.batch_id
     if report is None:
         _no_alerts(v)
     else:
+        investigation_report_section(v)
         st.subheader("Request a check")
         if report.next_checks:
             names = [ch["name"] for ch in report.next_checks]
