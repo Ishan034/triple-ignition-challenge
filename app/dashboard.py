@@ -17,6 +17,7 @@ import threading
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 # Import the model from this checkout's src/, not from an installed copy. Streamlit
 # Cloud installs the package only when requirements.txt changes, and it keeps the
@@ -199,107 +200,131 @@ def record_feedback(row: pd.DataFrame) -> None:
 def records_panel() -> None:
     """Sidebar: what has been recorded for this campaign, download and restore."""
     checks, fb = records.load_checks(data_dir), records.load_feedback(data_dir)
-    with st.expander(f"Saved records: {len(checks)} check results, {len(fb)} alert verdicts"):
-        st.caption(
-            "Check results and alert feedback are saved for this dataset and reloaded next "
-            "time. On a hosted app the server's disk is wiped when the app restarts: download "
-            "them, and upload the file here to restore."
-        )
-        c1, c2 = st.columns(2)
-        c1.download_button(
-            "Checks CSV", checks.to_csv(index=False), "recorded_checks.csv", "text/csv"
-        )
-        c2.download_button("Feedback CSV", fb.to_csv(index=False), "alert_feedback.csv", "text/csv")
-        upload = st.file_uploader("Restore from a downloaded CSV", type=["csv"], key="restore")
-        if upload is not None and st.button("Restore"):
-            df = pd.read_csv(upload, dtype={"note": "object"})
-            try:
-                if "verdict" in df.columns:
-                    records.save_feedback(
-                        data_dir, records.merge_upload(fb, df, records.FEEDBACK_COLUMNS)
-                    )
-                else:
-                    records.save_checks(
-                        data_dir, records.merge_upload(checks, df, INVESTIGATION_COLUMNS)
-                    )
-            except ValueError as e:
-                st.error(str(e))
-                return
-            st.session_state.pop("loaded_from", None)  # reload the session from disk
-            st.rerun()
+    st.markdown(f"**Saved records:** {len(checks)} check results, {len(fb)} alert verdicts")
+    st.caption(
+        "Check results and alert feedback are saved for this dataset and reloaded next "
+        "time. On a hosted app the server's disk is wiped when the app restarts: download "
+        "them, and upload the file here to restore."
+    )
+    c1, c2 = st.columns(2)
+    c1.download_button("Checks CSV", checks.to_csv(index=False), "recorded_checks.csv", "text/csv")
+    c2.download_button("Feedback CSV", fb.to_csv(index=False), "alert_feedback.csv", "text/csv")
+    upload = st.file_uploader("Restore from a downloaded CSV", type=["csv"], key="restore")
+    if upload is not None and st.button("Restore"):
+        df = pd.read_csv(upload, dtype={"note": "object"})
+        try:
+            if "verdict" in df.columns:
+                records.save_feedback(
+                    data_dir, records.merge_upload(fb, df, records.FEEDBACK_COLUMNS)
+                )
+            else:
+                records.save_checks(
+                    data_dir, records.merge_upload(checks, df, INVESTIGATION_COLUMNS)
+                )
+        except ValueError as e:
+            st.error(str(e))
+            return
+        st.session_state.pop("loaded_from", None)  # reload the session from disk
+        st.rerun()
 
 
 # --------------------------------------------------------------------------- sidebar
 
+STEPS = ("Monitor", "Investigate", "Diagnose", "Act", "Evaluate")
+SETUP = ("Load your data", "How it works")
+STEP_HINTS = {
+    "Monitor": "See which batches need attention, most urgent first.",
+    "Investigate": "Pick a flagged batch and see why it was flagged.",
+    "Diagnose": "See what the change most likely means, with the evidence for and against.",
+    "Act": "Request or record a check, give feedback on alerts, and escalate.",
+    "Evaluate": "How early and how reliably the system warns, where cases cluster, and the value.",
+}
+
+
+def _go(view: str) -> None:
+    """Navigate (button and radio callbacks run before the rerun, so they may set widgets)."""
+    st.session_state["view"] = view
+    st.session_state["step"] = view if view in STEPS else None
+    st.session_state["setup"] = view if view in SETUP else None
+
+
+st.session_state.setdefault("view", STEPS[0])
+st.session_state.setdefault("step", STEPS[0])
+st.session_state.setdefault("setup", None)
+
 with st.sidebar:
     st.title("🧫 Contamination investigation")
-    choices = {k: v for k, v in DATASETS.items() if measurements_path(v)}
-    for folder in sorted(IMPORT_ROOT.glob("*")) if IMPORT_ROOT.exists() else []:
-        if measurements_path(folder):
-            choices[f"Imported: {folder.name}"] = str(folder)
-    wanted = st.session_state.get("data_dir")
-    labels = list(choices) + [OTHER]
-    index = next((i for i, k in enumerate(labels) if wanted and choices.get(k) == wanted), 0)
-    dataset = st.selectbox("Dataset", labels, index=index)
-    data_dir = (
-        st.text_input("Campaign folder", wanted or "data/synthetic")
-        if dataset == OTHER
-        else choices[dataset]
+    st.radio(
+        "Workflow",
+        STEPS,
+        key="step",
+        format_func=lambda v: f"{STEPS.index(v) + 1}. {v}",
+        captions=[STEP_HINTS[v] for v in STEPS],
+        on_change=lambda: _go(st.session_state["step"]),
     )
-    if measurements_path(data_dir) is None:
-        st.error(f"No measurements.csv in `{data_dir}`. Run `python -m contamination.demo` first.")
-        st.stop()
-    has_list = (Path(data_dir) / "reference_batches.txt").exists()
-    n_reference = (
-        30 if has_list else st.number_input("Approved reference batches (earliest)", 5, 1000, 30)
-    )
-    budget = st.select_slider(
-        "False-alarm budget",
-        options=BUDGETS,
-        value=DEFAULT_CONFIG.false_alarm_budget,
-        format_func=lambda b: f"{b:.0%}",
-        help="At most this share of the approved normal batches would have raised an alert. "
-        "Lower: fewer false alarms, later or missed detections. Higher: earlier detection, more "
-        "batches to review. A new setting recalibrates the limits (up to a few minutes on a "
-        "large dataset, once).",
-    )
-    campaign, reference = get_campaign(data_dir, int(n_reference), budget)
-    if (
-        "investigations_csv" not in st.session_state
-        or st.session_state.get("loaded_from") != data_dir
-    ):
-        st.session_state["investigations_csv"] = pd.concat(
-            [campaign.investigations, records.load_checks(data_dir)], ignore_index=True
-        ).to_csv(index=False)
-        st.session_state["feedback_csv"] = records.load_feedback(data_dir).to_csv(index=False)
-        st.session_state["loaded_from"] = data_dir
-    page = st.radio(
-        "View",
-        [
-            "Campaign overview",
-            "Batch investigation",
-            "Detection timing",
-            "Source tracing",
-            "Value estimate",
-            "Load your data",
-            "How it works",
-        ],
-        key="page",
-    )
-    show_truth = False
-    if campaign.outcomes is not None:
-        show_truth = st.toggle(
-            "Show known outcomes",
-            value=False,
-            help="Evaluation only (simulated truth, fault labels or final potency). "
-            "The model never sees it.",
+    st.divider()
+    st.radio("Setup", SETUP, key="setup", on_change=lambda: _go(st.session_state["setup"]))
+    page = st.session_state["view"]
+    with st.expander("Settings"):
+        choices = {k: v for k, v in DATASETS.items() if measurements_path(v)}
+        for folder in sorted(IMPORT_ROOT.glob("*")) if IMPORT_ROOT.exists() else []:
+            if measurements_path(folder):
+                choices[f"Imported: {folder.name}"] = str(folder)
+        wanted = st.session_state.get("data_dir")
+        labels = list(choices) + [OTHER]
+        index = next((i for i, k in enumerate(labels) if wanted and choices.get(k) == wanted), 0)
+        dataset = st.selectbox("Dataset", labels, index=index)
+        data_dir = (
+            st.text_input("Campaign folder", wanted or "data/synthetic")
+            if dataset == OTHER
+            else choices[dataset]
         )
-    st.caption(
-        f"Reference `{reference.version}` · {len(reference.batch_ids)} approved batches "
-        f"({campaign.reference_source}) · {len(campaign.monitored_ids)} monitored · "
-        f"false-alarm budget {budget:.0%}"
-    )
-    records_panel()
+        if measurements_path(data_dir) is None:
+            st.error(
+                f"No measurements.csv in `{data_dir}`. Run `python -m contamination.demo` first."
+            )
+            st.stop()
+        has_list = (Path(data_dir) / "reference_batches.txt").exists()
+        n_reference = (
+            30
+            if has_list
+            else st.number_input("Approved reference batches (earliest)", 5, 1000, 30)
+        )
+        budget = st.select_slider(
+            "False-alarm budget",
+            options=BUDGETS,
+            value=DEFAULT_CONFIG.false_alarm_budget,
+            format_func=lambda b: f"{b:.0%}",
+            help="At most this share of the approved normal batches would have raised an alert. "
+            "Lower: fewer false alarms, later or missed detections. Higher: earlier detection, "
+            "more batches to review. A new setting recalibrates the limits (up to a few minutes "
+            "on a large dataset, once).",
+        )
+        campaign, reference = get_campaign(data_dir, int(n_reference), budget)
+        if (
+            "investigations_csv" not in st.session_state
+            or st.session_state.get("loaded_from") != data_dir
+        ):
+            st.session_state["investigations_csv"] = pd.concat(
+                [campaign.investigations, records.load_checks(data_dir)], ignore_index=True
+            ).to_csv(index=False)
+            st.session_state["feedback_csv"] = records.load_feedback(data_dir).to_csv(index=False)
+            st.session_state["loaded_from"] = data_dir
+        show_truth = False
+        if campaign.outcomes is not None:
+            show_truth = st.toggle(
+                "Show known outcomes",
+                value=False,
+                help="Evaluation only (simulated truth, fault labels or final potency). "
+                "The model never sees it.",
+            )
+        st.caption(
+            f"Reference `{reference.version}` · {len(reference.batch_ids)} approved batches "
+            f"({campaign.reference_source}) · {len(campaign.monitored_ids)} monitored · "
+            f"false-alarm budget {budget:.0%}"
+        )
+        st.divider()
+        records_panel()
 
 kb = campaign.kb
 plant = load_plant(Path(data_dir) / "profile.yaml")
@@ -528,9 +553,10 @@ def log_actions(rows: list[dict]) -> None:
 
 
 def _open_batch(batch_id: str) -> None:
-    """Button callback: jump to the batch page (runs before the rerun, so it may set widgets)."""
-    st.session_state["page"] = "Batch investigation"
+    """Button callback: open a batch at the Investigate step."""
+    _go("Investigate")
     st.session_state["batch_pick"] = batch_id
+    st.session_state["batch"] = batch_id
 
 
 def _next_check(batch_id: str) -> str:
@@ -567,8 +593,30 @@ def open_actions_panel(batch_id: str | None = None) -> None:
             st.rerun()
 
 
-def page_overview():
-    st.header("Campaign overview")
+def step_header(step: str, batch_id: str | None = None) -> None:
+    """Step title, where the user is, and one line on what to do here."""
+    i = STEPS.index(step) + 1
+    st.header(f"{i}. {step}")
+    where = (
+        f"Batch **{batch_id}** · step {i} of {len(STEPS)}"
+        if batch_id
+        else f"Step {i} of {len(STEPS)}"
+    )
+    st.caption(f"{where} · {STEP_HINTS[step]}")
+
+
+def next_button(step: str) -> None:
+    i = STEPS.index(step)
+    if i + 1 < len(STEPS):
+        nxt = STEPS[i + 1]
+        st.button(f"Next: {nxt} →", on_click=_go, args=(nxt,), type="primary", key=f"next_{step}")
+
+
+# --------------------------------------------------------------------------- 1. Monitor
+
+
+def page_monitor():
+    step_header("Monitor")
     t = campaign_triage()
     n, breakdown = headline(t)
     acts = actions()
@@ -585,32 +633,45 @@ def page_overview():
             "No batch needs attention: every monitored batch stayed within the reference profile."
         )
 
-    ov = t
-    flagged = ov[ov["process_deviation"] != "within reference"]
-    c = st.columns(5)
-    c[0].metric("Batches monitored", len(ov))
-    c[1].metric("Flagged for review", len(flagged))
+    details = st.toggle(
+        "Show details",
+        value=False,
+        help="More counts and all columns of the review queue.",
+        key="monitor_details",
+    )
+    c = st.columns(5 if details else 3)
+    c[0].metric("Batches monitored", len(t))
+    c[1].metric("Need attention", n)
     c[2].metric(
-        "Contamination suspected", int(ov["status"].str.startswith("contamination suspected").sum())
+        "Contamination suspected", int(t["status"].str.startswith("contamination suspected").sum())
     )
-    c[3].metric(
-        "Confirmed by test", int(ov["status"].str.startswith("contamination confirmed").sum())
-    )
-    c[4].metric(
-        "Strong source leads", sum(x.tier == "strong lead" for x in result.trace.candidates)
-    )
+    if details:
+        c[3].metric(
+            "Confirmed by test", int(t["status"].str.startswith("contamination confirmed").sum())
+        )
+        c[4].metric(
+            "Strong source leads", sum(x.tier == "strong lead" for x in result.trace.candidates)
+        )
 
     urgent = t[t["priority"] == "act now"]
     if len(urgent):
         st.subheader("Act now")
         for r in urgent.head(6).itertuples(index=False):
             nxt = _next_check(r.batch_id)
-            st.markdown(
+            left, right = st.columns([5, 1])
+            left.markdown(
                 f"🔴 **{r.batch_id}**: {r.status}; leading explanation *{r.leading_explanation}*"
                 + (f"; next check: **{nxt}**" if nxt else "")
             )
+            right.button(
+                "Investigate",
+                key=f"investigate_{r.batch_id}",
+                on_click=_open_batch,
+                args=(r.batch_id,),
+                width="stretch",
+            )
         if len(urgent) > 6:
-            st.caption(f"…and {len(urgent) - 6} more in the table below.")
+            st.caption(f"…and {len(urgent) - 6} more in the review queue below.")
     risk = t[t["priority"] == "at risk"]
     if len(risk):
         st.markdown(
@@ -624,15 +685,17 @@ def page_overview():
     only = st.toggle("Only batches that need attention", value=True)
     table = truth_columns(t[t["priority"] != "no action"] if only else t)
     table = table.assign(priority=table["priority"].map(lambda p: f"{PRIORITY_ICONS[p]} {p}"))
-    cols = [
-        "batch_id", "priority", "why", "contamination_evidence", "confidence",
-        "first_alert_h", "next_check", "open_actions", "start", "status",
-        "process_deviation", "leading_explanation", "variables_flagged", "affected_scope",
-    ]  # fmt: skip
-    cols += [c for c in table.columns if c not in cols]
-    shown = table[cols]
+    cols = ["batch_id", "priority", "why", "next_check", "first_alert_h"]
+    if details:
+        cols += [
+            "contamination_evidence", "confidence", "open_actions", "start", "status",
+            "process_deviation", "leading_explanation", "variables_flagged", "affected_scope",
+        ]  # fmt: skip
+        cols += [c for c in table.columns if c not in cols]
+    elif "scenario" in table:
+        cols.append("scenario")  # known outcomes, when the toggle in Settings is on
     st.dataframe(
-        shown.style.apply(
+        table[cols].style.apply(
             lambda row: [PRIORITY_COLOURS[row["priority"].split(" ", 1)[1]]] * len(row), axis=1
         ),
         hide_index=True,
@@ -647,59 +710,44 @@ def page_overview():
         "process deviation are separate: a batch can be strongly abnormal with no contamination "
         "confirmed. *At risk* means the batch used a resource that source tracing ranks as a lead."
     )
-
     attention = t.loc[t["priority"] != "no action", "batch_id"].tolist()
-    if attention:
-        st.subheader("Quick actions")
-        q1, q2, q3, q4 = st.columns([2, 1, 1, 1])
-        b = q1.selectbox(
-            "Batch",
-            attention,
-            format_func=lambda x: (
-                f"{PRIORITY_ICONS[t.set_index('batch_id').loc[x, 'priority']]} {x}"
-            ),
-            key="quick_batch",
-        )
-        q2.button("Open batch", on_click=_open_batch, args=(b,), width="stretch")
-        nxt = _next_check(b)
-        if q3.button("Request next check", disabled=not nxt, width="stretch"):
-            log_actions([{"batch_id": b, "action": "request check", "detail": nxt}])
-            st.toast(f"Check requested for {b}: {nxt}")
-            st.rerun()
-        if q4.button("Escalate", width="stretch"):
-            log_actions([{"batch_id": b, "action": "escalate", "detail": "from overview"}])
-            st.toast(f"{b} escalated: open the batch to copy the summary")
-            st.rerun()
-        if len(risk):
-            already = (
-                set(acts.loc[acts["action"] == "flag at risk", "batch_id"]) if len(acts) else set()
-            )
-            todo = [x for x in risk["batch_id"] if x not in already]
-            if todo and st.button(f"Flag all {len(todo)} at-risk batches for checking"):
-                why = risk.set_index("batch_id")["why"]
-                log_actions(
-                    [{"batch_id": x, "action": "flag at risk", "detail": why[x]} for x in todo]
-                )
-                st.rerun()
-
-    with st.expander(f"Actions log ({n_open} open)", expanded=bool(n_open)):
-        open_actions_panel()
-    fb = feedback()
-    if len(fb):
-        counts = fb["verdict"].value_counts()
-        st.markdown(
-            f"**Scientist feedback on alerts:** {len(fb)} reviewed · "
-            + " · ".join(f"{k}: {v}" for k, v in counts.items())
-        )
+    options = attention + [b for b in t["batch_id"] if b not in attention]
+    left, right = st.columns([3, 1])
+    b = left.selectbox(
+        "Investigate another batch",
+        options,
+        format_func=lambda x: f"{PRIORITY_ICONS[t.set_index('batch_id').loc[x, 'priority']]} {x}",
+        key="monitor_pick",
+    )
+    right.button(
+        "Investigate", key="investigate_pick", on_click=_open_batch, args=(b,), width="stretch"
+    )
 
 
-def page_batch():
-    st.header("Batch investigation")
+# --------------------------------------------------------------------------- 2-4. one batch
+
+
+class BatchView(NamedTuple):
+    batch_id: str
+    as_of: float | None
+    max_h: float
+    inv: pd.DataFrame
+    report: object
+    scores: pd.DataFrame
+    alerts: list
+
+
+def batch_view(step: str) -> BatchView:
+    """Header, batch picker and replay shared by Investigate, Diagnose and Act."""
     ov = result.overview(campaign)
     flagged = ov.loc[ov["process_deviation"] != "within reference", "batch_id"].tolist()
     options = flagged + [b for b in campaign.monitored_ids if b not in flagged]
+    # The picker's own state is dropped on pages without it, so keep the choice separately.
     if st.session_state.get("batch_pick") not in options:
-        st.session_state.pop("batch_pick", None)
+        remembered = st.session_state.get("batch")
+        st.session_state["batch_pick"] = remembered if remembered in options else options[0]
+    batch_id = st.session_state["batch_pick"]
+    step_header(step, batch_id)
     left, right = st.columns([1, 2])
     batch_id = left.selectbox(
         "Batch",
@@ -707,22 +755,25 @@ def page_batch():
         format_func=lambda b: f"{b}{' ⚑' if b in flagged else ''}",
         key="batch_pick",
     )
+    st.session_state["batch"] = batch_id
     m = campaign.measurements[campaign.measurements["batch_id"] == batch_id]
     max_h = float(np.ceil(m["available_h"].max()))
-    replay = right.toggle("Replay: view as of a point in the batch", value=False)
-    as_of = right.slider("As of elapsed hour", 0.0, max_h, max_h, 0.5) if replay else None
+    replay = right.toggle("Replay: view as of a point in the batch", value=False, key="replay")
+    as_of = None
+    if replay:
+        if st.session_state.get("as_of", 0.0) > max_h:
+            st.session_state["as_of"] = max_h
+        as_of = right.slider("As of elapsed hour", 0.0, max_h, max_h, 0.5, key="as_of")
 
     inv = investigations()
     diag = diagnose_batch_as_of(campaign, reference, batch_id, as_of, inv, config_for(budget))
     report = diag.reports.get(batch_id)
-    scores, alerts = diag.monitor_result.scores, diag.monitor_result.alerts
     full_report = result.diagnosis.reports.get(batch_id)
     if report is not None and as_of is None and full_report is not None:
         report.sources, report.assessment["affected_scope"] = (
             full_report.sources,
             full_report.assessment["affected_scope"],
         )
-
     if show_truth and campaign.outcomes is not None:
         o = campaign.outcomes.set_index("batch_id").loc[batch_id]
         extra = (
@@ -731,37 +782,87 @@ def page_batch():
             else ""
         )
         st.info(f"Known outcome: **{o['scenario']}**: {o['reason']}{extra}")
+    return BatchView(
+        batch_id, as_of, max_h, inv, report, diag.monitor_result.scores, diag.monitor_result.alerts
+    )
 
-    if report is None:
-        st.success(
-            "No alerts"
-            + (
-                f" as of {as_of:g} h."
-                if as_of is not None
-                else ": the batch stayed within the reference profile."
-            )
+
+def _no_alerts(v: BatchView) -> None:
+    st.success(
+        "No alerts"
+        + (
+            f" as of {v.as_of:g} h."
+            if v.as_of is not None
+            else ": the batch stayed within the reference profile."
         )
-        risk = at_risk(result.trace).get(batch_id)
-        if risk:
-            st.info(
-                f"🔵 At risk: this batch used {', '.join(risk)}, which source tracing ranks as "
-                "a possible source. Consider a check even without an alert.",
-            )
+    )
+    risk = at_risk(result.trace).get(v.batch_id)
+    if risk:
+        st.info(
+            f"🔵 At risk: this batch used {', '.join(risk)}, which source tracing ranks as "
+            "a possible source. Consider a check even without an alert.",
+        )
+
+
+def page_investigate():
+    v = batch_view("Investigate")
+    t = campaign_triage().set_index("batch_id")
+    if v.batch_id in t.index:
+        row = t.loc[v.batch_id]
+        with st.container(border=True):
+            st.caption("Why it was flagged")
+            st.markdown(f"{PRIORITY_ICONS[row['priority']]} **{row['priority']}**: {row['why']}")
+    if v.report is None:
+        _no_alerts(v)
         st.plotly_chart(
-            batch_figure(batch_id, scores, alerts, as_of), width="stretch", theme="streamlit"
+            batch_figure(v.batch_id, v.scores, v.alerts, v.as_of),
+            width="stretch",
+            theme="streamlit",
         )
         return
+    chart, changed = st.columns([2, 1])
+    with chart:
+        st.plotly_chart(
+            batch_figure(v.batch_id, v.scores, v.alerts, v.as_of),
+            width="stretch",
+            theme="streamlit",
+        )
+    with changed:
+        st.markdown("**What changed**")
+        first = {}  # one line per variable: its earliest alert, however many detectors fired
+        for al in sorted(v.alerts, key=lambda x: x.first_raised_h):
+            first.setdefault(al.variable, al)
+        first = list(first.values())
+        lines = [
+            f"- **{al.variable}** {al.direction} from {al.start_h:g} h: "
+            f"{al.observed_at_peak:.3g} vs normal {al.reference_median_at_peak:.3g} "
+            f"({al.persistence})"
+            for al in first[:6]
+        ]
+        if len(first) > 6:
+            lines.append(f"- …and {len(first) - 6} more variables (alerts table below)")
+        st.markdown("\n".join(lines))
+        warnings = sorted({w for al in v.alerts for w in al.data_quality_warnings})
+        if warnings:
+            st.warning("Data quality: " + "; ".join(warnings), icon="⚠️")
+    with st.expander(f"All alerts ({len(v.alerts)})"):
+        al = pd.DataFrame([x.to_dict() for x in v.alerts])
+        cols = [
+            "variable", "detector", "direction", "start_h", "end_h", "first_raised_h",
+            "persistence", "observed_at_peak", "reference_median_at_peak", "robust_z_at_peak",
+            "corroborating_variables", "detail", "data_quality_warnings",
+        ]  # fmt: skip
+        st.dataframe(al[cols], hide_index=True, width="stretch")
+    next_button("Investigate")
 
-    summary, evidence, act = st.tabs(["Summary", "Evidence", "Actions"])
-    with summary:
-        summary_section(batch_id, report, scores, alerts, as_of)
-    with evidence:
-        evidence_section(batch_id, report, alerts)
-    with act:
-        actions_section(batch_id, report, alerts, as_of, max_h, inv)
 
-
-def summary_section(batch_id, report, scores, alerts, as_of):
+def page_diagnose():
+    v = batch_view("Diagnose")
+    report = v.report
+    if report is None:
+        _no_alerts(v)
+        st.caption("Nothing to diagnose: explanations are built from alerts.")
+        return
     a = report.assessment
     cards = [
         ("Leading explanation", a["leading_explanation"]),
@@ -773,6 +874,64 @@ def summary_section(batch_id, report, scores, alerts, as_of):
         with col.container(border=True):
             st.caption(label)
             st.markdown(f"**{value}**")
+    st.markdown(
+        f"**Quality impact:** {a['quality_impact']}  \n**Affected scope:** {a['affected_scope']}"
+    )
+
+    st.subheader("Explanations")
+    st.caption(
+        "Score = supporting weights − contradicting weights. It orders explanations for review; "
+        "it is not a probability."
+    )
+    shown = [h for h in report.hypotheses if h.tier != "not supported"]
+    hidden = [h for h in report.hypotheses if h.tier == "not supported"]
+
+    def explanation(h):
+        with st.container(border=True):
+            left, right = st.columns([1, 2])
+            left.markdown(f"**{h.name}**  \n{h.tier} · score {h.score:g}")
+            lines = [f"✅ {report.evidence[e].name}" for e in h.supporting]
+            lines += [f"❌ {report.evidence[e].name}" for e in h.contradicting]
+            lines += [
+                f"❔ not yet known: {report.evidence[m].name if m in report.evidence else m}"
+                for m in h.missing
+            ]
+            right.markdown("  \n".join(lines) or "No evidence either way yet.")
+
+    for h in shown:
+        explanation(h)
+    if hidden:
+        with st.expander(f"Explanations not supported ({len(hidden)})"):
+            for h in hidden:
+                explanation(h)
+    with st.expander("Evidence items"):
+        ev = pd.DataFrame(
+            [
+                {"id": e.id, "evidence": e.name, "state": e.state, "detail": e.detail}
+                for e in report.evidence.values()
+            ]
+        )
+        st.dataframe(ev, hide_index=True, width="stretch")
+
+    st.subheader("Possible sources (leads, not proof)")
+    if not report.sources:
+        st.write("None: source tracing not run, or contamination not suspected.")
+    for src in report.sources:
+        st.markdown(
+            f"- **{src['resource']}** ({src['tier']}): {src['explanation']}  \n"
+            f"  *Suggested check:* {src['suggested_check']}"
+        )
+    if report.sources:
+        st.button(
+            "See source-tracing patterns across the campaign (Evaluate)",
+            on_click=_go,
+            args=("Evaluate",),
+        )
+    with st.expander("How it developed"):
+        timeline_section(v.batch_id)
+    with st.expander("Full report"):
+        st.markdown(report.to_markdown())
+
     if report.next_checks:
         ch = report.next_checks[0]
         st.info(
@@ -782,165 +941,143 @@ def summary_section(batch_id, report, scores, alerts, as_of):
         )
     if plant and plant.wording.get("today_detection"):
         st.caption(f"Today's method at this plant: {plant.wording['today_detection']}.")
-    st.markdown("**What changed**")
-    first = sorted(alerts, key=lambda x: x.first_raised_h)
-    lines = []
-    for al in first[:5]:
-        lines.append(
-            f"- **{al.variable}** {al.direction} from {al.start_h:g} h: {al.observed_at_peak:.3g} vs "
-            f"reference {al.reference_median_at_peak:.3g} ({al.detector}, {al.persistence})"
-        )
-    if len(first) > 5:
-        lines.append(f"- …and {len(first) - 5} more alerts (Evidence tab)")
-    st.markdown("\n".join(lines))
-    st.markdown(
-        f"**Quality impact:** {a['quality_impact']}  \n**Affected scope:** {a['affected_scope']}"
-    )
-    st.plotly_chart(
-        batch_figure(batch_id, scores, alerts, as_of), width="stretch", theme="streamlit"
-    )
+    next_button("Diagnose")
 
 
-def evidence_section(batch_id, report, alerts):
-    st.subheader("Explanations")
-    hyp = pd.DataFrame(
-        [
-            {
-                "id": h.id,
-                "explanation": h.name,
-                "tier": h.tier,
-                "score": h.score,
-                "supporting": ", ".join(f"{e} {report.evidence[e].name}" for e in h.supporting),
-                "contradicting": ", ".join(
-                    f"{e} {report.evidence[e].name}" for e in h.contradicting
-                ),
-                "missing": ", ".join(h.missing),
-            }
-            for h in report.hypotheses
-        ]
-    )
-    st.dataframe(hyp, hide_index=True, width="stretch")
-    st.caption(
-        "Score = supporting weights − contradicting weights. It orders explanations for review; it is not a probability."
-    )
-    st.subheader("Evidence items")
-    ev = pd.DataFrame(
-        [
-            {"id": e.id, "evidence": e.name, "state": e.state, "detail": e.detail}
-            for e in report.evidence.values()
-        ]
-    )
-    st.dataframe(ev, hide_index=True, width="stretch")
-    st.subheader("Alerts")
-    al = pd.DataFrame([x.to_dict() for x in alerts])
-    cols = [
-        "variable", "detector", "direction", "start_h", "end_h", "first_raised_h", "persistence",
-        "observed_at_peak", "reference_median_at_peak", "robust_z_at_peak",
-        "corroborating_variables", "detail", "data_quality_warnings",
-    ]  # fmt: skip
-    st.dataframe(al[cols], hide_index=True, width="stretch")
-    st.subheader("Possible sources (leads, not proof)")
-    if not report.sources:
-        st.write("None: source tracing not run, or contamination not suspected.")
-    for src in report.sources:
-        st.markdown(
-            f"- **{src['resource']}** ({src['tier']}): {src['explanation']}  \n  *Suggested check:* {src['suggested_check']}"
-        )
-    st.subheader("How it developed")
-    timeline_section(batch_id)
-    with st.expander("Full report"):
-        st.markdown(report.to_markdown())
-
-
-def actions_section(batch_id, report, alerts, as_of, max_h, inv):
-    st.subheader("Request a check")
-    if report.next_checks:
-        names = [ch["name"] for ch in report.next_checks]
-        r1, r2 = st.columns([3, 1])
-        pick = r1.selectbox("Check to request", names, key="request_pick")
-        if r2.button("Request check", width="stretch"):
-            log_actions([{"batch_id": batch_id, "action": "request check", "detail": pick}])
-            st.toast(f"Requested: {pick}")
-            st.rerun()
-    st.subheader("Record a check result")
-    with st.form("record_check", clear_on_submit=True):
-        f1, f2, f3 = st.columns(3)
-        check = f1.selectbox(
-            "Check", list(kb.checks), format_func=lambda c: f"{c}: {kb.checks[c]['name']}"
-        )
-        res = f2.selectbox("Result", ["positive", "negative", "inconclusive"])
-        hour = f3.number_input(
-            "Result available at (elapsed h)",
-            0.0,
-            max(200.0, max_h + 48.0),  # long batches run past 200 h
-            float(as_of if as_of is not None else max_h),
-        )
-        note = st.text_input("Note")
-        if st.form_submit_button("Add result"):
-            row = pd.DataFrame(
-                [[batch_id, check, res, hour, note or None]], columns=INVESTIGATION_COLUMNS
+def page_act():
+    v = batch_view("Act")
+    report, batch_id = v.report, v.batch_id
+    if report is None:
+        _no_alerts(v)
+    else:
+        st.subheader("Request a check")
+        if report.next_checks:
+            names = [ch["name"] for ch in report.next_checks]
+            r1, r2 = st.columns([3, 1])
+            pick = r1.selectbox("Check to request", names, key="request_pick")
+            if r2.button("Request check", width="stretch"):
+                log_actions([{"batch_id": batch_id, "action": "request check", "detail": pick}])
+                st.toast(f"Requested: {pick}")
+                st.rerun()
+        st.subheader("Record a check result")
+        with st.form("record_check", clear_on_submit=True):
+            f1, f2, f3 = st.columns(3)
+            check = f1.selectbox(
+                "Check", list(kb.checks), format_func=lambda c: f"{c}: {kb.checks[c]['name']}"
             )
-            record_check(row)
-            st.rerun()
-    batch_inv = inv[inv["batch_id"] == batch_id]
-    if len(batch_inv):
-        st.dataframe(batch_inv, hide_index=True, width="stretch")
+            res = f2.selectbox("Result", ["positive", "negative", "inconclusive"])
+            hour = f3.number_input(
+                "Result available at (elapsed h)",
+                0.0,
+                max(200.0, v.max_h + 48.0),  # long batches run past 200 h
+                float(v.as_of if v.as_of is not None else v.max_h),
+            )
+            note = st.text_input("Note")
+            if st.form_submit_button("Add result"):
+                row = pd.DataFrame(
+                    [[batch_id, check, res, hour, note or None]], columns=INVESTIGATION_COLUMNS
+                )
+                record_check(row)
+                st.rerun()
+        batch_inv = v.inv[v.inv["batch_id"] == batch_id]
+        if len(batch_inv):
+            st.dataframe(batch_inv, hide_index=True, width="stretch")
 
-    st.subheader("Alert feedback")
-    feedback_section(batch_id, alerts)
+        st.subheader("Alert feedback")
+        feedback_section(batch_id, v.alerts)
 
-    linked = {
-        b: why
-        for b, why in at_risk(result.trace, set(campaign.monitored_ids)).items()
-        if any(why_r.split(" (")[0] in {s["resource"] for s in report.sources} for why_r in why)
-    }
-    if linked:
-        st.subheader("Batches at risk through the same source")
-        st.write(
-            "These batches used a resource this batch shares with other cases, and have no "
-            "contamination call yet: " + ", ".join(sorted(linked))
+        linked = {
+            b: why
+            for b, why in at_risk(result.trace, set(campaign.monitored_ids)).items()
+            if any(w.split(" (")[0] in {s["resource"] for s in report.sources} for w in why)
+        }
+        if linked:
+            st.subheader("Batches at risk through the same source")
+            st.write(
+                "These batches used a resource this batch shares with other cases, and have no "
+                "contamination call yet: " + ", ".join(sorted(linked))
+            )
+            if st.button(f"Flag {len(linked)} at-risk batches for checking"):
+                log_actions(
+                    [
+                        {
+                            "batch_id": b,
+                            "action": "flag at risk",
+                            "detail": f"linked to {batch_id}: " + ", ".join(w),
+                        }
+                        for b, w in sorted(linked.items())
+                    ]
+                )
+                st.rerun()
+
+        st.subheader("Escalate")
+        text = escalation_text(batch_id, report, plant.name if plant else "", v.as_of)
+        st.text_area("Summary to send (copy it, or download)", text, height=260)
+        e1, e2, e3 = st.columns(3)
+        e1.download_button(
+            "Download summary (.txt)", text, f"{batch_id}_escalation.txt", "text/plain"
         )
-        if st.button(f"Flag {len(linked)} at-risk batches for checking"):
+        e2.download_button(
+            "Download full report (Markdown)",
+            report.to_markdown(),
+            f"{batch_id}_report.md",
+            "text/markdown",
+        )
+        if e3.button("Log escalation"):
             log_actions(
                 [
                     {
-                        "batch_id": b,
-                        "action": "flag at risk",
-                        "detail": f"linked to {batch_id}: " + ", ".join(w),
+                        "batch_id": batch_id,
+                        "action": "escalate",
+                        "detail": report.assessment["leading_explanation"],
                     }
-                    for b, w in sorted(linked.items())
                 ]
             )
             st.rerun()
-
-    st.subheader("Escalate")
-    text = escalation_text(batch_id, report, plant.name if plant else "", as_of)
-    st.text_area("Summary to send (copy it, or download)", text, height=260)
-    e1, e2, e3 = st.columns(3)
-    e1.download_button("Download summary (.txt)", text, f"{batch_id}_escalation.txt", "text/plain")
-    e2.download_button(
-        "Download full report (Markdown)",
-        report.to_markdown(),
-        f"{batch_id}_report.md",
-        "text/markdown",
-    )
-    if e3.button("Log escalation"):
-        log_actions(
-            [
-                {
-                    "batch_id": batch_id,
-                    "action": "escalate",
-                    "detail": report.assessment["leading_explanation"],
-                }
-            ]
+        st.caption(
+            "Nothing is sent from the dashboard: escalation is logged here and the summary is "
+            "yours to send."
         )
-        st.rerun()
-    st.caption(
-        "Nothing is sent from the dashboard: escalation is logged here and the summary is yours to send."
-    )
+        st.subheader("Actions for this batch")
+        open_actions_panel(batch_id)
 
-    st.subheader("Actions for this batch")
-    open_actions_panel(batch_id)
+    st.divider()
+    st.subheader("Across the campaign")
+    acts = actions()
+    risk = campaign_triage()
+    risk = risk[risk["priority"] == "at risk"]
+    if len(risk):
+        already = (
+            set(acts.loc[acts["action"] == "flag at risk", "batch_id"]) if len(acts) else set()
+        )
+        todo = [x for x in risk["batch_id"] if x not in already]
+        if todo and st.button(f"Flag all {len(todo)} at-risk batches for checking"):
+            why = risk.set_index("batch_id")["why"]
+            log_actions([{"batch_id": x, "action": "flag at risk", "detail": why[x]} for x in todo])
+            st.rerun()
+    n_open = int((acts["status"] == "open").sum()) if len(acts) else 0
+    with st.expander(f"Actions log ({n_open} open)", expanded=bool(n_open)):
+        open_actions_panel()
+    next_button("Act")
+
+
+# --------------------------------------------------------------------------- 5. Evaluate
+
+
+def page_evaluate():
+    step_header("Evaluate")
+    fb = feedback()
+    if len(fb):
+        counts = fb["verdict"].value_counts()
+        st.markdown(
+            f"**Scientist feedback on alerts:** {len(fb)} reviewed · "
+            + " · ".join(f"{k}: {v}" for k, v in counts.items())
+        )
+    page_timing()
+    st.divider()
+    page_tracing()
+    st.divider()
+    page_value()
 
 
 def timeline_section(batch_id: str):
@@ -1037,7 +1174,7 @@ def campaign_timing() -> pd.DataFrame | None:
 
 
 def page_timing():
-    st.header("Detection timing")
+    st.subheader("1 · Detection timing")
     st.write(
         "How early the system warns. **Onset → first alert** measures speed; **lead over today's "
         "method** measures the time it saves. Both only mean something together with the false-alarm "
@@ -1104,7 +1241,7 @@ def page_timing():
 
 
 def page_value():
-    st.header("Value estimate")
+    st.subheader("3 · Estimated operational value")
     st.write(
         "A yearly estimate from **your plant's own figures**. The system's contribution is limited to "
         "what evaluation measured (how much earlier it warns, how many false alarms it raises). Every "
@@ -1632,7 +1769,7 @@ def page_load():
 
 
 def page_tracing():
-    st.header("Source tracing")
+    st.subheader("2 · Source-tracing patterns")
     st.write(
         "Each shared input or piece of equipment is compared between batches that used it and batches that "
         "did not. A resource is a **strong lead** when contamination cases are clearly over-represented among "
@@ -1678,6 +1815,11 @@ def page_tracing():
 
 def page_about():
     st.header("How it works")
+    st.markdown("**The workflow**")
+    for col, step in zip(st.columns(len(STEPS)), STEPS):
+        with col.container(border=True):
+            st.markdown(f"**{STEPS.index(step) + 1}. {step}**")
+            st.caption(STEP_HINTS[step])
     st.markdown(
         """
 The system helps scientists investigate contamination faster. **It supports decisions; it does not make them.**
@@ -1704,11 +1846,11 @@ The system helps scientists investigate contamination faster. **It supports deci
 
 
 {
-    "Campaign overview": page_overview,
-    "Batch investigation": page_batch,
-    "Detection timing": page_timing,
-    "Source tracing": page_tracing,
-    "Value estimate": page_value,
+    "Monitor": page_monitor,
+    "Investigate": page_investigate,
+    "Diagnose": page_diagnose,
+    "Act": page_act,
+    "Evaluate": page_evaluate,
     "Load your data": page_load,
     "How it works": page_about,
 }[page]()
