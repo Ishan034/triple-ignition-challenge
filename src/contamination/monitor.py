@@ -28,7 +28,7 @@ from .detectors import (
     statistics,
 )
 from .ingest import valid_values
-from .reference import ReferenceProfile, build_reference
+from .reference import ReferenceProfile, build_reference, reference_hours
 from .schema import VARIABLES
 
 NO_EVIDENCE = "none recorded (no independent test results supplied)"
@@ -71,9 +71,30 @@ class MonitorConfig:
     # the real erythromycin plant it raised flagged batches from 9% to 39%
     # (docs/external-validation.md). Add it per process once its false alarms are known.
     detectors: tuple[str, ...] = ("robust_threshold", "ewma", "cusum", "linked_shift", "loop_check")
+    # Growth-phase alignment: compare each batch with the reference at the same growth
+    # stage instead of the same clock hour (see reference.py). None = clock time (the
+    # default); "auto" = the process's phase-marker signal from the knowledge base
+    # (resolved by pipeline.resolve_config); or a variable name.
+    align: str | None = None
+    # Small-reference mode: below this many approved batches (e.g. a handful of prototype
+    # runs), an hour needs fewer reference batches to be scored (see min_support), so
+    # leave-one-out calibration still works, and every alert says the reference is small.
+    # Larger references are unaffected.
+    small_reference_below: int = 15
 
 
 DEFAULT_CONFIG = MonitorConfig()
+
+
+def min_support(config: MonitorConfig, n_reference: int) -> int:
+    """Reference batches needed at an hour for it to be scored. With a full reference
+    this is ``min_reference_batches``; with a small one (below
+    ``small_reference_below``) it is relaxed to all but one batch, never below 3: with
+    5 approved batches, each leave-one-out reference has 4, and requiring 5 would leave
+    the calibration with nothing to score."""
+    if n_reference >= config.small_reference_below:
+        return config.min_reference_batches
+    return max(3, min(config.min_reference_batches, n_reference - 1))
 
 
 @dataclass
@@ -93,7 +114,9 @@ def score(
     data = valid_values(measurements)
     data = data[data["variable"].isin(VARIABLES.keys())]
     data = data.sort_values(["batch_id", "variable", "elapsed_h"]).copy()
-    ref = reference.lookup(data["variable"], data["elapsed_h"])
+    data["ref_hour"] = reference_hours(data, reference)
+    data["phase_shift_h"] = data["elapsed_h"] - data["ref_hour"]
+    ref = reference.lookup(data["variable"], data["ref_hour"])
     data["ref_median"] = ref["median"]
     data["ref_scale"] = ref["scale"]
     data["ref_n_batches"] = ref["n_batches"]
@@ -101,7 +124,9 @@ def score(
     # Where too few reference batches cover this hour (e.g. a batch running longer than
     # almost all approved batches), there is no meaningful "normal" to compare with:
     # no score, so no alert. The batch summary reports the coverage gap instead.
-    data["beyond_reference"] = data["ref_n_batches"].fillna(0) < config.min_reference_batches
+    data["beyond_reference"] = data["ref_n_batches"].fillna(0) < min_support(
+        config, len(reference.batch_ids)
+    )
     data.loc[data["beyond_reference"], "z"] = np.nan
 
     stat_cols = {d: np.full(len(data), np.nan) for d in DETECTORS}
@@ -230,6 +255,7 @@ def loo_peak_statistics(
             config.window_h,
             control_loops,
             linked,
+            config.align,
         )
         s = score(measurements[measurements["batch_id"] == held_out], ref, config)
         for d in DETECTORS:
@@ -298,7 +324,7 @@ def fit_reference(
     present = set(measurements["variable"])
     signals = [v for v in (linked_signals or []) if v in present]
     if len(signals) >= 2:
-        base = build_reference(measurements, approved, config.window_h)
+        base = build_reference(measurements, approved, config.window_h, align=config.align)
         scored = score(measurements[measurements["batch_id"].isin(approved)], base, config)
         scales = linked_scales(scored, signals)
         if len(scales) >= 2:
@@ -345,7 +371,7 @@ def fit_reference(
         "config": asdict(config),
     }
     return build_reference(
-        measurements, approved, config.window_h, control_loops, linked
+        measurements, approved, config.window_h, control_loops, linked, config.align
     ).with_thresholds(thresholds, calibration)
 
 
@@ -416,12 +442,16 @@ def monitor(
                     )
                 )
 
-    _add_context(alerts, measurements, scores, config)
+    _add_context(alerts, measurements, scores, config, len(reference.batch_ids))
     return MonitorResult(scores, alerts, summarise(alerts, measurements, scores))
 
 
 def _add_context(
-    alerts: list[Alert], measurements: pd.DataFrame, scores: pd.DataFrame, config: MonitorConfig
+    alerts: list[Alert],
+    measurements: pd.DataFrame,
+    scores: pd.DataFrame,
+    config: MonitorConfig,
+    n_reference: int | None = None,
 ) -> None:
     """Corroborating variables and data-quality warnings near each alert."""
     w = config.corroboration_window_h
@@ -455,6 +485,10 @@ def _add_context(
             ]
             if (seg["ref_n_batches"] < config.min_reference_batches).any():
                 a.data_quality_warnings.append("reference built from few batches at this time")
+            if n_reference is not None and n_reference < config.small_reference_below:
+                a.data_quality_warnings.append(
+                    f"small reference: only {n_reference} approved batches define normal"
+                )
 
 
 def summarise(

@@ -27,6 +27,7 @@ import pandas as pd
 
 from .detectors import ALGORITHM_VERSION
 from .plots import ALERT, BAND, GRID, INK, INK_2, OBSERVED, SURFACE, _break_gaps
+from .reference import batch_phase_shift
 
 DISCLAIMER = (
     "Decision support only. Explanations are ranked for review; their scores are not "
@@ -126,6 +127,7 @@ def signal_figure(
     for ax, var in zip(axes[:, 0], variables):
         ax.set_facecolor(SURFACE)
         ref = reference.stats[reference.stats["variable"] == var].sort_values("hour")
+        ref = ref.assign(hour=ref["hour"] + batch_phase_shift(scores, batch_id))
         ax.fill_between(
             ref["hour"],
             ref["median"] - 3 * ref["scale"],

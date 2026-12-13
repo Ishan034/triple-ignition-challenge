@@ -43,7 +43,7 @@ Pick the dataset in the sidebar's **Settings**: the **synthetic demo**, **IndPen
 
 A "Show known outcomes" toggle shows the answers for evaluation (simulated truth, fault labels, or final potency). The model never sees them.
 
-A **false-alarm budget** slider (1–20%, default 5%) sets how tight the alert limits are: at most that share of the approved normal batches would have alerted. A new setting recalibrates once and is cached. **Check results, alert feedback and actions are saved** per dataset in `data/records/` (kept out of git) and reloaded next time; the *Saved records* panel in **Settings** downloads them and restores them from a downloaded file (needed on Streamlit Cloud, whose disk is wiped when the app restarts).
+A **false-alarm budget** slider (1–20%, default 5%) sets how tight the alert limits are: at most that share of the approved normal batches would have alerted. A new setting recalibrates once and is cached. **Compare batches by** switches between clock time (the default) and **growth phase** (experimental): each batch is compared with the approved batches at the same stage of growth once its growth marker is seen, so a slow start is not mistaken for a problem. With fewer than 15 approved batches the model runs in **small-reference mode**, and every alert says so; see [`docs/small-data.md`](docs/small-data.md). **Check results, alert feedback and actions are saved** per dataset in `data/records/` (kept out of git) and reloaded next time; the *Saved records* panel in **Settings** downloads them and restores them from a downloaded file (needed on Streamlit Cloud, whose disk is wiped when the app restarts).
 
 ### Deploying (Streamlit Community Cloud)
 
@@ -74,7 +74,7 @@ The demo generates synthetic batches, validates them, fits a frozen reference on
 | `schema.py` | data model | Variables, units, allowed codes; measurements / outcomes / batches schemas |
 | `synthetic.py` | data | Synthetic batches: normal, slow growth, contamination, pH sensor spike, DO probe drift, missing-data gaps |
 | `ingest.py` | 1 · evidence acquisition | Loads CSVs; flags (never deletes) missing, suspect, duplicate and wrong-unit readings |
-| `reference.py` | 3 · reference memory | Robust per-hour reference (median, 1.4826·MAD), frozen and versioned |
+| `reference.py` | 3 · reference memory | Robust per-hour reference (median, 1.4826·MAD), frozen and versioned; optional growth-phase alignment (causal phase marker) |
 | `detectors.py` | 4 · anomaly detection | Robust z threshold, EWMA, two-sided CUSUM, linked-signal shift (two or more linked signals changing together from the batch's own past), control-loop check (a controlled variable drifting while its controller does not respond); optional single-signal shift detector |
 | `monitor.py` | 4 · anomaly detection | Leave-one-out limit calibration under a batch-level false-alarm budget; scoring; structured alerts; batch summary; `as_of_h` replay |
 | `alerts.py` | 4 · output | `Alert` object: evidence, persistence, corroboration, data-quality warnings, versions |
@@ -90,6 +90,7 @@ The demo generates synthetic batches, validates them, fits a frozen reference on
 | `plant.py` | decision support | A profile's plant section: wording, expected export names, value-estimate defaults with source and confirmation status |
 | `knowledge/profiles/*.yaml` | 5 · knowledge base | Process profiles mapping the rule book's roles (biomass, oxygen, pH, product, temperature) to each process's variables |
 | `robustness.py` | validation | Multi-seed evaluation of detection and diagnosis |
+| `smalldata.py` | validation | How few approved batches are needed: refits on 5, 10, 20, 30 random approved batches, with clock-time or growth-phase comparison |
 | `multivariate.py` | validation | PCA (Hotelling T² / SPE) benchmark under the same false-alarm budget: comparison only |
 | `datasets/contaminate.py` | validation | Semi-synthetic test: simulated contaminant effects added to held-out IndPenSim batches |
 | `uncertainty.py` | validation | 95% ranges for reported counts (Wilson) and medians (bootstrap) |

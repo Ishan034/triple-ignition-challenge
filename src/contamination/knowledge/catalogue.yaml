@@ -48,6 +48,7 @@ parameters:
   decoupled_min_duration_h: 6 # a lone deviation must last this long before it counts as decoupled
   shift_search_h: [-4, 12]    # time shifts tried when testing for a delayed trajectory
   shift_min_h: 3              # smallest shift that counts as "delayed" (beyond normal lag variation)
+  phase_marker: oxygen         # growth-phase alignment marker (role or variable): DO falls as growth starts
   shift_max_residual: 2.0     # median |z| after shifting must fall below this
   shift_min_improvement: 1.0  # ...and improve on the unshifted fit by at least this
   shift_min_points: 4         # growth-phase OD readings needed (fit uses 10-90% of final biomass)

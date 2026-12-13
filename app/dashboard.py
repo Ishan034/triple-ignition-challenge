@@ -85,6 +85,7 @@ try:
         run_campaign,
     )
     from contamination.plant import load_plant
+    from contamination.reference import batch_phase_shift
     from contamination.schema import INVESTIGATION_COLUMNS, OUTCOME_CATEGORIES, VARIABLES
     from contamination.triage import at_risk, escalation_text, headline, triage
     from contamination.value import ValueInputs, estimate
@@ -138,20 +139,22 @@ st.set_page_config(page_title="Contamination investigation", page_icon="🧫", l
     show_spinner="Loading the campaign and fitting the reference profile "
     "(the first time on a large dataset this takes a few minutes)…"
 )
-def get_campaign(data_dir: str, n_reference: int, budget: float):
+def get_campaign(data_dir: str, n_reference: int, budget: float, align: str | None = None):
     campaign = load_campaign(data_dir, n_reference)
-    config = config_for(budget)
+    config = config_for(budget, align)
     return campaign, fit_cached(campaign, config, records.records_dir(data_dir))
 
 
-def config_for(budget: float):
-    return replace(DEFAULT_CONFIG, false_alarm_budget=budget)
+def config_for(budget: float, align: str | None = None):
+    return replace(DEFAULT_CONFIG, false_alarm_budget=budget, align=align)
 
 
 @st.cache_resource(show_spinner="Detecting, diagnosing and tracing sources…")
-def get_result(data_dir: str, n_reference: int, budget: float, investigations_csv: str):
-    campaign, reference = get_campaign(data_dir, n_reference, budget)
-    return run_campaign(campaign, reference, _inv_from_csv(investigations_csv), config_for(budget))
+def get_result(data_dir: str, n_reference: int, budget: float, investigations_csv: str, align=None):
+    campaign, reference = get_campaign(data_dir, n_reference, budget, align)
+    return run_campaign(
+        campaign, reference, _inv_from_csv(investigations_csv), config_for(budget, align)
+    )
 
 
 def _inv_from_csv(text: str) -> pd.DataFrame:
@@ -175,11 +178,16 @@ def feedback() -> pd.DataFrame:
 
 @st.cache_data(show_spinner="Replaying the batch hour by hour…")
 def get_timeline(
-    data_dir: str, n_reference: int, budget: float, batch_id: str, investigations_csv: str
+    data_dir: str,
+    n_reference: int,
+    budget: float,
+    batch_id: str,
+    investigations_csv: str,
+    align=None,
 ):
-    campaign, reference = get_campaign(data_dir, n_reference, budget)
+    campaign, reference = get_campaign(data_dir, n_reference, budget, align)
     return diagnosis_timeline(
-        campaign, reference, batch_id, _inv_from_csv(investigations_csv), config_for(budget)
+        campaign, reference, batch_id, _inv_from_csv(investigations_csv), config_for(budget, align)
     )
 
 
@@ -301,7 +309,19 @@ with st.sidebar:
             "more batches to review. A new setting recalibrates the limits (up to a few minutes "
             "on a large dataset, once).",
         )
-        campaign, reference = get_campaign(data_dir, int(n_reference), budget)
+        compare = st.radio(
+            "Compare batches by",
+            ["clock time", "growth phase"],
+            horizontal=True,
+            key="compare_by",
+            help="Clock time compares hour 20 with hour 20 of the approved batches. Growth "
+            "phase compares each batch at the same stage of growth: once its growth marker "
+            "is seen (e.g. dissolved oxygen starting to fall), it is lined up with the "
+            "approved batches, so a slow start is not mistaken for a problem. Experimental; "
+            "see docs/small-data.md.",
+        )
+        align = "auto" if compare == "growth phase" else None
+        campaign, reference = get_campaign(data_dir, int(n_reference), budget, align)
         if (
             "investigations_csv" not in st.session_state
             or st.session_state.get("loaded_from") != data_dir
@@ -323,13 +343,16 @@ with st.sidebar:
             f"Reference `{reference.version}` · {len(reference.batch_ids)} approved batches "
             f"({campaign.reference_source}) · {len(campaign.monitored_ids)} monitored · "
             f"false-alarm budget {budget:.0%}"
+            + (f" · aligned on {reference.alignment['variable']}" if reference.alignment else "")
         )
         st.divider()
         records_panel()
 
 kb = campaign.kb
 plant = load_plant(Path(data_dir) / "profile.yaml")
-result = get_result(data_dir, int(n_reference), budget, st.session_state["investigations_csv"])
+result = get_result(
+    data_dir, int(n_reference), budget, st.session_state["investigations_csv"], align
+)
 origin = (
     " ".join(campaign.outcomes["data_origin"].dropna().astype(str).unique())
     if campaign.outcomes is not None and "data_origin" in campaign.outcomes
@@ -363,8 +386,10 @@ def batch_figure(batch_id: str, scores: pd.DataFrame, alerts, as_of_h: float | N
         subplot_titles=[f"{v} ({VARIABLES[v].unit})" for v in variables],
     )
     s = scores[scores["batch_id"] == batch_id]
+    phase = batch_phase_shift(scores, batch_id)  # 0 unless compared by growth phase
     for i, var in enumerate(variables, 1):
         ref = reference.stats[reference.stats["variable"] == var].sort_values("hour")
+        ref = ref.assign(hour=ref["hour"] + phase)
         lo, hi = ref["median"] - 3 * ref["scale"], ref["median"] + 3 * ref["scale"]
         first = i == 1
         fig.add_trace(
@@ -767,7 +792,9 @@ def batch_view(step: str) -> BatchView:
         as_of = right.slider("As of elapsed hour", 0.0, max_h, max_h, 0.5, key="as_of")
 
     inv = investigations()
-    diag = diagnose_batch_as_of(campaign, reference, batch_id, as_of, inv, config_for(budget))
+    diag = diagnose_batch_as_of(
+        campaign, reference, batch_id, as_of, inv, config_for(budget, align)
+    )
     report = diag.reports.get(batch_id)
     full_report = result.diagnosis.reports.get(batch_id)
     if report is not None and as_of is None and full_report is not None:
@@ -989,7 +1016,12 @@ def build_report(v: BatchView) -> tuple[bytes, str, str]:
     named = None
     if v.as_of is None:
         tl = get_timeline(
-            data_dir, int(n_reference), budget, v.batch_id, st.session_state["investigations_csv"]
+            data_dir,
+            int(n_reference),
+            budget,
+            v.batch_id,
+            st.session_state["investigations_csv"],
+            align,
         )
         named = first_named(tl) if len(tl) else None
     m = campaign.measurements
@@ -1162,7 +1194,7 @@ def timeline_section(batch_id: str):
         "when the first alert came, and when each explanation first became the leading one."
     )
     tl = get_timeline(
-        data_dir, int(n_reference), budget, batch_id, st.session_state["investigations_csv"]
+        data_dir, int(n_reference), budget, batch_id, st.session_state["investigations_csv"], align
     )
     if tl.empty:
         st.write("No alerts in this batch.")

@@ -12,14 +12,14 @@ process profile adapting the rule book's roles to this process's variables) and
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from .detectors import ALGORITHM_VERSION
-from .diagnosis import DiagnosisResult, Knowledge, diagnose, load_knowledge
+from .diagnosis import NOT_MEASURED, DiagnosisResult, Knowledge, diagnose, load_knowledge
 from .importer import load_variables
 from .ingest import (
     IngestResult,
@@ -103,7 +103,20 @@ def load_campaign(
     )
 
 
+def resolve_config(config: MonitorConfig, kb: Knowledge) -> MonitorConfig:
+    """Turn ``align="auto"`` into this process's phase-marker variable (the knowledge
+    base's ``phase_marker``, a role or variable name), or clock time if not measured."""
+    if config.align != "auto":
+        return config
+    marker = kb.parameters.get("phase_marker")
+    variable = kb.roles.get(marker, marker) if marker else None
+    if variable == NOT_MEASURED:
+        variable = None
+    return replace(config, align=variable)
+
+
 def fit(campaign: Campaign, config: MonitorConfig = DEFAULT_CONFIG) -> ReferenceProfile:
+    config = resolve_config(config, campaign.kb)
     return fit_reference(
         campaign.measurements,
         campaign.reference_ids,

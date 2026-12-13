@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .alerts import Alert
-from .reference import ReferenceProfile
+from .reference import ReferenceProfile, batch_phase_shift
 from .schema import VARIABLES
 
 SURFACE = "#fcfcfb"
@@ -57,6 +57,7 @@ def plot_batch(
     for ax, var in zip(axes, variables):
         ax.set_facecolor(SURFACE)
         ref = reference.stats[reference.stats["variable"] == var].sort_values("hour")
+        ref = ref.assign(hour=ref["hour"] + batch_phase_shift(scores, batch_id))
         ax.fill_between(
             ref["hour"],
             ref["median"] - band_z * ref["scale"],

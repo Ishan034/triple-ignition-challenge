@@ -326,7 +326,8 @@ def _shifted_z(
     ref = reference.stats[reference.stats["variable"] == variable].sort_values("hour")
     if not len(df) or not len(ref) or shift == 0:
         return df
-    tt = df["elapsed_h"].to_numpy() - shift
+    # With growth-phase alignment, readings are looked up at their aligned hour.
+    tt = df["ref_hour" if "ref_hour" in df else "elapsed_h"].to_numpy() - shift
     hours = ref["hour"].to_numpy()
     med = np.interp(tt, hours, ref["median"].to_numpy(), left=np.nan, right=np.nan)
     scale = np.interp(tt, hours, ref["scale"].to_numpy(), left=np.nan, right=np.nan)
@@ -352,7 +353,7 @@ def _delayed_trajectory(
             "Not enough growth-phase biomass readings yet to compare trajectory timing.",
             0.0,
         )
-    t, x = od["elapsed_h"].to_numpy(), od["value"].to_numpy()
+    t, x = od["ref_hour" if "ref_hour" in od else "elapsed_h"].to_numpy(), od["value"].to_numpy()
 
     def residual(shift: float) -> float:
         tt = t - shift
@@ -595,6 +596,18 @@ def compute_evidence(
 
     *out["E04"], delay_h = _delayed_trajectory(_var(s, r["biomass"]), reference, p, r["biomass"])
     out["E04"] = tuple(out["E04"])
+    if reference.alignment and len(s) and "phase_shift_h" in s:
+        # Aligned batches are compared at the same growth stage, so the residual fit
+        # above sees little delay; the phase shift itself is the delay evidence.
+        phase = float(s["phase_shift_h"].iloc[-1]) if s["phase_shift_h"].notna().any() else 0.0
+        if phase >= p["shift_min_h"]:
+            out["E04"] = (
+                "present",
+                (
+                    f"Growth started about {phase:g} h later than in approved batches (phase "
+                    f"marker: {reference.alignment['variable']}); compared at the same growth stage."
+                ),
+            )
 
     def persistent_dir(var: str, direction: str, eid: str, what: str) -> None:
         if not has[var]:

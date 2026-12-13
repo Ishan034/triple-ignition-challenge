@@ -42,7 +42,9 @@ def test_content_for_a_confirmed_case(report):
     assert "| 32 | check result | Microscopy / Gram stain" in md
     assert "operator note" in md
     assert "became the leading explanation" in md
-    assert "| Algorithm version | 0.4.0 |" in md
+    from contamination.detectors import ALGORITHM_VERSION
+
+    assert f"| Algorithm version | {ALGORITHM_VERSION} |" in md
     assert DISCLAIMER in md
 
 

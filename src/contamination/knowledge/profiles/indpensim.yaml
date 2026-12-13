@@ -13,6 +13,7 @@ roles:
   temperature_control: coolant_flow  # cooling-water flow (temperature loop output)
 linked_signals: [cer, our, do2_mg_l]  # respiration: CO2 out, O2 uptake, DO (off-gas CO2 duplicates CER)
 parameters:
+  phase_marker: our                 # growth-phase alignment: oxygen uptake rises as growth starts (hourly)
   product_phase_min_activity: 2.0   # g/L penicillin before product comparisons apply
   shift_search_h: [-12, 24]         # longer process, so larger timing shifts are plausible
   shift_min_h: 6
