@@ -1,6 +1,6 @@
 {
   "version": "49b9850ac941",
-  "created_at": "2026-12-13T15:51:08+00:00",
+  "created_at": "2026-12-13T16:04:16+00:00",
   "batch_ids": [
     "B001",
     "B002",
@@ -333,7 +333,7 @@
       "align": null,
       "small_reference_below": 15
     },
-    "fingerprint": "999c598adf977631"
+    "fingerprint": "d0451d2bb97461d4"
   },
   "stats": [
     {
