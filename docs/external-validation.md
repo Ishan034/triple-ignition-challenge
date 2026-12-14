@@ -182,9 +182,8 @@ figures here are from before the linked-signal detector (section 5b) was added.
 The synthetic "normal batches flagged" column counts every normal-category batch,
 including 60 deliberate slow-growth batches (3 per seed) that are meant to be flagged
 for review with the explanation *expected process variation*. With the current version
-(0.5.0, default 5% budget), seeds 11–30 split as: plain normal batches **21/200
-(7–16%)** flagged, slow-growth batches 60/60. See *False alarms on fresh batches* in
-`docs/mvp-results.md`.
+(0.6.0, default 5% budget), seeds 11–30 split as: plain normal batches **10/200
+(3–9%)** flagged (21/200 with 0.5.0), slow-growth batches 60/60. See section 8.
 
 PCA missed both base-pump faults and one cooling fault, and on the synthetic data it
 matched our detectors. It does not say which variable moved or why without a further
@@ -298,6 +297,53 @@ reference trajectories would barely move (median shift 0–0.2 robust SD), while
 single-reading limits would tighten (e.g. pH 9.1 → 7.0) because more batches define
 normal. The potency drift noted above is not visible in the monitored signals.
 
+## 8. Calibrating for new batches (version 0.6.0)
+
+Up to 0.5.0 the false-alarm budget was checked on the approved batches against limits
+that included them. A limit at the worst approved batch then never alerts in that check,
+whatever happens on new batches, and a new batch can exceed the worst of 30 on any of
+several detectors and variables. On synthetic seeds 11–30 the 5% budget became about 10%
+on fresh normal batches (21/200).
+
+From 0.6.0 each approved batch is checked against limits set **without it** (nested
+leave-one-out), for any alert on any detector. Every detector starts at its tightest
+setting; while more approved batches than the budget allows would alert, the detector
+behind most of them is loosened one step (a single-reading or linked-shift limit moves up
+towards the worst batch, a trend limit widens its margin above it). The budget therefore
+goes to the detectors that stay quiet on normal batches. Two alternatives were tried and
+rejected: an even split between detectors widened the linked-signal limit and the +20%
+contaminant test fell to 0/30; loosening the detector cheapest to loosen caught 26/30
+there but was as loose as 0.5.0 on small references and flagged 25/163 erythromycin
+batches. With fewer than 20 approved batches at least one approved batch is allowed to
+alert, so the effective budget is never below 1 in N (`docs/small-data.md`, section 4).
+
+| Default 5% budget | 0.5.0 | **0.6.0** |
+|---|---|---|
+| Synthetic seeds 11–30: plain normal batches flagged | 21/200 (7–16%) | **10/200 (3–9%)** |
+| Synthetic seeds 11–30: contaminations caught, median onset to alert | 120/120, 7.7 h | 120/120, 8.3 h |
+| Synthetic seeds 11–30: lead over today's method (median of seeds) | 7.5 h | 6.75 h |
+| Synthetic seeds 11–30: slow-growth batches flagged (shown as *watch*) | 60/60 | 60/60 |
+| IndPenSim: held-out normal flagged / faults caught / onset to alert | 1/30, 10/10, 1.5 h | 1/30, 10/10, 1.5 h |
+| Semi-synthetic contaminant +20%: caught, onset to alert | 27/30, 19 h | **23/30 (59–88%), 20 h** |
+| Semi-synthetic contaminant +40%: caught, onset to alert | 30/30, 13 h | 30/30, 14 h |
+| Semi-synthetic: contamination named, +20% / +40% | 4/30, 29/30 | 3/30, 29/30 |
+| Erythromycin plant: later batches flagged | 26/163 (16%) | **17/163 (7–16%)** |
+| Erythromycin: flagged among low-potency / other batches | 10/48, 16/115 | 8/48, 9/115 |
+
+Diagnosis from process evidence on seeds 11–30 held up or improved (contamination named
+4 h after the first alert: 81 → 91 of 120; slow growth named by 8 h: 12 → 22 of 60).
+The price is about half an hour of detection time and a few weak contaminants: a +20%
+change is close to what the signals can separate from normal variation, so a tighter
+false-alarm target costs some of those cases. The budget slider now means what it says,
+so MaverickX can trade the two directly: with a 10% budget, offline replays gave 21/200
+synthetic normal batches flagged and 25/30 of the +20% contaminants caught.
+
+The erythromycin plant still flags about 10% of later batches, against a calibration
+estimate of 12/243 (5%): later batches drift from the earlier ones (sections 2 and 3), which
+calibration on earlier batches cannot see. The reference refresh (section 7) is the
+remedy. The rule was chosen while looking at the synthetic seeds and the semi-synthetic
+test, so those figures are not unseen.
+
 ## What this changes for the project
 
 - We can now say: **on 40 industrial-scale simulated batches, 1 false alarm, all 10
@@ -308,7 +354,8 @@ normal. The potency drift noted above is not visible in the monitored signals.
 - We still cannot say anything about **contamination** detection on real data. That
   needs MaverickX's batch records with confirmed contamination cases. On realistic
   simulated variation, a contaminant that changes respiration by about 20% is caught in
-  27 of 30 batches within about 19 h, and one at 10% is missed (sections 5 and 5b).
+  23 of 30 batches within about 20 h at the 5% false-alarm budget (27 of 30 before the
+  budget was made honest for new batches, section 8), and one at 10% is missed.
 - Done since the first run: limits set by a false-alarm budget; controller outputs
   monitored; a control-loop check; a linked-signal detector; an "equipment or actuator
   fault" explanation in the rule book; a PCA benchmark; the semi-synthetic contamination

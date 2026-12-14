@@ -59,44 +59,42 @@ one peak statistic per batch. Originally the limit sat 10% above the single wors
 On real plant data one unusual reference batch then widens the limit for everyone (the
 erythromycin plant's pH limit came out at a robust z of about 50).
 
-The limit for single readings (robust threshold) is now tightened from there, step by
-step, while no more than a **false-alarm budget** of the approved batches would have
-alerted on any variable (default 5%). The budget is a batch-level rate, so it does not
-grow with the number of variables monitored, and it is the setting MaverickX would
-choose: how many normal batches in 100 they can afford to review. EWMA and CUSUM limits
-stay at the worst batch, because tightening them raised false alarms on IndPenSim. The
-budget was chosen while looking at the synthetic tuning seeds (1–10) and both external
-datasets, so it is not an unseen result (see `docs/external-validation.md`).
+The limits are now set by a **false-alarm budget** (default 5%): the share of new
+normal batches that may alert on *any* detector and variable. It is the setting MaverickX
+would choose: how many normal batches in 100 they can afford to review. Since 0.6.0 the
+budget is checked by nested leave-one-out: each approved batch against limits set without
+it, so the check behaves like a new batch. Every detector starts at its tightest setting
+and the one behind most alerts is loosened until the budget holds (single-reading and
+linked-shift limits may sit below the worst approved batch; EWMA and CUSUM widen their
+margin above it). The budget was chosen while looking at the synthetic tuning seeds
+(1–10) and both external datasets, so it is not an unseen result (see
+`docs/external-validation.md`, section 8).
 
-### False alarms on fresh batches: the budget is an in-sample promise
+### False alarms on fresh batches
 
-The budget is per batch over **every detector in use**, not per detector: the budgeted
-detectors (single readings, linked shift) share it equally and EWMA/CUSUM sit above the
-worst approved batch, so the chance of *any* alert does not add up past it (tested in
-`tests/test_calibration.py`). But it is measured leave-one-out on the approved batches
-themselves, and fresh normal batches alert more often:
+Up to 0.5.0 the budget was checked against limits that included each batch. That check
+always passes at the worst batch, so it said 0/30 while fresh normal batches alerted
+about twice as often as promised:
 
-| Synthetic, default 5% budget (v0.5.0) | Normal batches with any alert |
-|---|---|
-| Approved batches, leave-one-out (demo seed) | 0/30 (0–11%) |
-| Held-out plain normal, demo seed | 0/10 (0–28%) |
-| Held-out plain normal, seeds 11–30 | **21/200 (7–16%)** |
-| Held-out slow-growth (deliberate variation), seeds 11–30 | 60/60: intended, shown as *watch* |
-| IndPenSim held-out normal | 1/30 (1–17%) |
+| Synthetic, default 5% budget | 0.5.0 | 0.6.0 |
+|---|---|---|
+| Approved batches, budget check (demo seed) | 0/30 (in-sample) | 1/30 (nested) |
+| Held-out plain normal, demo seed | 0/10 | 0/10 |
+| Held-out plain normal, seeds 11–30 | 21/200 (7–16%) | **10/200 (3–9%)** |
+| Contaminations caught, median onset to alert, seeds 11–30 | 120/120, 7.7 h | 120/120, 8.3 h |
+| Held-out slow-growth (deliberate variation), seeds 11–30 | 60/60 | 60/60: shown as *watch* |
+| IndPenSim held-out normal | 1/30 | 1/30 |
 
-On fresh synthetic batches the rate is about 10%, roughly twice the budget. The excess
-comes from CUSUM and EWMA (15 and 10 of the 21 batches), whose limits sit 10% above the
-worst of 30 approved batches; single-reading alerts account for 11. Lowering the budget
-to 2.5% changed nothing (still 21/200), because the budgeted detectors are not the
-cause. Reducing it means loosening the EWMA/CUSUM margin, which delays detection, so it
-needs its own evaluation before it changes. Until then the dashboard shows the
-calibration rate and the held-out rate side by side, with the number of batches behind
-each. SYNTHETIC DATA: a software demonstration, not real-world performance.
+The price is about half an hour of detection time here and a few weak contaminants on
+IndPenSim (+20%: 27/30 → 23/30 caught). SYNTHETIC DATA: a software demonstration, not
+real-world performance. The dashboard's **Evaluate** step shows the budget check and the
+held-out rate side by side, with the number of batches behind each.
 
-The 3 "normal" batches alerting on the demo (3/13) are the simulated slow starters; the
-dashboard now puts them on *watch* and counts them apart from false alarms. "Needs
-attention" counts only *act now* and *review*; batches *at risk* through a shared source
-have no alert and are also listed apart.
+On the demo campaign, the 3 "normal" batches alerting (3/13) are the simulated slow
+starters. The dashboard puts slow starters whose leading explanation is expected process
+variation on *watch* and counts them apart from false alarms. "Needs attention" counts
+only *act now* and *review*. Batches *at risk* through a shared source have no alert and
+are also listed apart.
 
 ## Layer 5: diagnosis (process evidence only, seeds 11–30)
 

@@ -108,6 +108,41 @@ may be true of MaverickX prototype runs. It should be switched on only after thi
 has been repeated on MaverickX's own approved runs (`python -m contamination.smalldata` on an
 imported campaign folder, once there are enough runs to hold some out).
 
+## 4. Calibrating for new batches (version 0.6.0)
+
+Version 0.6.0 checks the false-alarm budget on each approved batch against limits set
+without it, for any alert on any detector (see `docs/external-validation.md`, section 8).
+With fewer than 20 approved batches a 5% budget would allow no approved batch to alert at
+all, so at least one is allowed: the effective budget is never below 1 in N, and the
+dashboard says so. Same draws and test batches as above:
+
+| IndPenSim (150 test batches per size) | 5 batches | 10 | 20 | 30 |
+|---|---|---|---|---|
+| Normal batches flagged, 0.5.0 → **0.6.0** | 91 → **49** | 29 → **11** | 15 → **3** | 27 → **6** |
+| Equipment faults caught (of 50) | 50 → 49 | 50 → 49 | 50 → 50 | 50 → 50 |
+| Contaminant +40% caught | 150 → 148 | 147 → 114 | 150 → 149 | 150 → 150 |
+| Contaminant +20% caught | 146 → 125 | 107 → 78 | 130 → 71 | 119 → 36 |
+
+| Synthetic (65 test batches per size, 15 of them slow starters) | 5 | 10 | 20 | 30 |
+|---|---|---|---|---|
+| Normal-category batches flagged | 31 → 30 | 16 → 15 | 15 → 15 | 3/13 → 3/13 |
+| Contamination caught, onset to alert | 30/30, 7.0 → 6.9 h | 30/30, 7.3 → 7.8 h | 30/30, 7.3 → 8.2 h | 6/6, 7.7 → 9.0 h |
+
+On synthetic data the only normal batches still flagged from 10 batches up are the slow
+starters, which the dashboard puts on *watch*.
+
+**Reading.** False alarms fall by a factor of two to five at every size on IndPenSim. The
+price is the weakest contaminant: at +20% the old limits caught more because they were
+looser (they also flagged 10–20% of normal batches). With 10 approved batches, two of the
+five draws contained one unusual approved batch; widening limits until it no longer
+alerts also hid most +40% contaminants in those draws (114/150 overall). That is the
+practical risk with very small references: one odd approved batch sets the limits. Review
+the approved list with that in mind, and add runs as they are approved. Two other ways
+of spending the budget were tried and rejected: an equal split between detectors (the
++20% contaminant on the full IndPenSim reference fell to 0/30), and loosening the
+detector cheapest to loosen (as loose as 0.5.0 on small references: 110/150 normal
+batches flagged with 5 batches, 41/150 with 10).
+
 ## Limits
 
 * Simulated processes only; MaverickX's real batch-to-batch variation is unknown.

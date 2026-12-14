@@ -1,6 +1,6 @@
 {
-  "version": "d2d5f3a5cf19",
-  "created_at": "2026-12-13T16:07:02+00:00",
+  "version": "e90b1681463a",
+  "created_at": "2026-12-14T05:04:41+00:00",
   "batch_ids": [
     "E001",
     "E002",
@@ -263,9 +263,9 @@
   },
   "thresholds": {
     "robust_threshold": {
-      "ph": 9.0863,
-      "temperature": 68.552,
-      "dissolved_oxygen": 8.8551,
+      "ph": 9.4258,
+      "temperature": 72.138,
+      "dissolved_oxygen": 9.6456,
       "biomass_od600": 4.0,
       "enzyme_activity": 4.0,
       "do2_mg_l": 4.0,
@@ -277,10 +277,10 @@
       "penicillin_offline": 4.0,
       "base_flow": 4.0,
       "coolant_flow": 4.0,
-      "ph_offline": 6.9,
+      "ph_offline": 7.4194,
       "agitation": 108.9,
-      "our_efp": 44.2453,
-      "cer_efp": 45.1657
+      "our_efp": 48.3426,
+      "cer_efp": 45.6464
     },
     "ewma": {
       "ph": 8.5161,
@@ -360,7 +360,7 @@
       "ph_offline": 4.0,
       "agitation": 4.0,
       "our_efp": 4.0,
-      "cer_efp": 21.9865
+      "cer_efp": 39.5377
     },
     "loop_check": {
       "ph": 4.0,
@@ -384,14 +384,22 @@
     }
   },
   "calibration": {
-    "method": "leave-one-out over approved batches; limit = max(default, margin * quantile of per-batch peak |statistic|); budgeted detectors' quantiles chosen so at most 5% of approved batches would alert (budget split equally between them)",
+    "method": "leave-one-out over approved batches; limit = max(default, margin * quantile of per-batch peak |statistic|); quantile and margin per detector chosen so that, by nested leave-one-out, at most 5% of batches would alert on any detector (the detector behind most alerts is loosened first)",
     "quantiles": {
-      "robust_threshold": 0.99,
+      "robust_threshold": 0.995,
       "ewma": 1.0,
       "cusum": 1.0,
       "shift": 1.0,
-      "linked_shift": 0.975,
+      "linked_shift": 0.98,
       "loop_check": 1.0
+    },
+    "margins": {
+      "robust_threshold": 1.1,
+      "ewma": 1.1,
+      "cusum": 1.1,
+      "shift": 1.1,
+      "linked_shift": 1.1,
+      "loop_check": 1.1
     },
     "default_limits": {
       "robust_threshold": 4.0,
@@ -524,8 +532,6 @@
       }
     },
     "approved_batches_alerting": [
-      "E112",
-      "E118",
       "E155",
       "E160",
       "E207",
@@ -534,6 +540,22 @@
       "E301",
       "E374"
     ],
+    "nested_loo_alerting": [
+      "E100",
+      "E112",
+      "E118",
+      "E139",
+      "E155",
+      "E160",
+      "E195",
+      "E207",
+      "E211",
+      "E259",
+      "E301",
+      "E374"
+    ],
+    "budget_met": true,
+    "effective_budget": 0.05,
     "config": {
       "window_h": 1.0,
       "min_reference_batches": 5,
@@ -558,7 +580,7 @@
       "align": null,
       "small_reference_below": 15
     },
-    "fingerprint": "5023a8a14c64675a"
+    "fingerprint": "2ed334ae87a59a37"
   },
   "stats": [
     {

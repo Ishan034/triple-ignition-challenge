@@ -3,9 +3,12 @@
 * :func:`fit_reference` builds the reference from approved normal batches and
   calibrates each detector's limit per variable. The calibration is leave-one-out:
   each approved batch is scored against a reference built *without* it, giving one
-  peak statistic per batch. The limit is a margin above a high percentile of those
-  peaks (``calibration_quantile``; 1.0 = the single worst batch), and never below the
-  textbook default. The limits are then frozen into the versioned profile.
+  peak statistic per batch. The limit is a margin above a percentile of those peaks,
+  and never below the textbook default. With a false-alarm budget, the percentile and
+  margin per detector are chosen so that, checking each approved batch against limits
+  set *without* it (nested leave-one-out, as for a new batch), at most the budget's
+  share of batches would alert on any detector. The limits are then frozen into the
+  versioned profile.
 * :func:`monitor` scores batches against a frozen profile and returns structured
   alerts. With ``as_of_h`` it only uses results available by that elapsed hour, as
   the system would have seen them at that point in the batch.
@@ -58,9 +61,11 @@ class MonitorConfig:
     # CUSUM accumulate, so their peaks reflect a whole trajectory. Hence two settings.
     calibration_quantile: float = 1.0  # EWMA and CUSUM
     threshold_calibration_quantile: float = 1.0  # robust threshold (starting point)
-    # Share of approved batches allowed to alert in leave-one-out calibration. When set,
-    # the robust-threshold limit is tightened from the quantile above until this budget
-    # is reached. None keeps the quantiles as given.
+    # Share of *new* normal batches allowed to alert on any detector, estimated by nested
+    # leave-one-out (each approved batch against limits set without it). Detectors start
+    # at their tightest setting and the one behind most alerts is loosened until the
+    # budget holds: budgeted detectors may sit below the worst approved batch, the others
+    # widen their margin above it. None keeps the quantiles and margin as given.
     false_alarm_budget: float | None = 0.05
     corroboration_window_h: float = 3.0
     # Control-loop check: a controller counts as pushing back when its output's robust z
@@ -268,13 +273,16 @@ def loo_peak_statistics(
     return peaks
 
 
-def _limits(peaks, quantiles: dict[str, float], defaults: dict, margin: float) -> dict:
+MAX_MARGIN = 4.0  # widest margin above the worst approved batch the budget may choose
+
+
+def _limits(peaks, quantiles: dict[str, float], defaults: dict, margins: dict) -> dict:
     return {
         d: {
             v: round(
                 max(
                     defaults[d],
-                    margin * float(np.quantile(list(peaks[d][v].values()), quantiles[d]))
+                    margins[d] * float(np.quantile(list(peaks[d][v].values()), quantiles[d]))
                     if peaks[d][v]
                     else 0.0,
                 ),
@@ -286,6 +294,50 @@ def _limits(peaks, quantiles: dict[str, float], defaults: dict, margin: float) -
     }
 
 
+def _held_out_exceed(values: np.ndarray, q: float, margin: float, default: float) -> np.ndarray:
+    """For each value: does it exceed max(default, margin * quantile of the *other*
+    values)? The limit a batch faces is set without it, as for a new batch."""
+    n = len(values)
+    if n < 3:
+        return np.zeros(n, bool)
+    order = np.argsort(values, kind="stable")
+    s = values[order]
+    pos = q * (n - 2)  # position in the n-1 remaining values (numpy's linear method)
+    lo = int(np.floor(pos))
+    hi = min(lo + 1, n - 2)
+    frac = pos - lo
+    j = np.arange(n)[:, None]  # sorted index of the left-out value
+    k = np.array([lo, hi])[None, :]
+    picked = s[k + (k >= j)]  # remaining[k] = s[k] below j, s[k + 1] from j on
+    quant = (1 - frac) * picked[:, 0] + frac * picked[:, 1]
+    exceed_sorted = s > np.maximum(default, margin * quant)
+    out = np.zeros(n, bool)
+    out[order] = exceed_sorted
+    return out
+
+
+def _nested_alerting(peaks, detector: str, q: float, margin: float, default: float) -> set[str]:
+    """Approved batches that would alert on ``detector`` against limits set without them."""
+    out: set[str] = set()
+    for pk in peaks[detector].values():
+        if pk:
+            ids = list(pk)
+            hit = _held_out_exceed(np.array([pk[b] for b in ids], float), q, margin, default)
+            out.update(b for b, h in zip(ids, hit, strict=True) if h)
+    return out
+
+
+def _settings(detector: str, start_q: float, margin: float) -> list[tuple[float, float]]:
+    """(quantile, margin) settings from tightest to loosest."""
+    tighten = (
+        [(float(q), margin) for q in np.round(np.arange(0.8, start_q, 0.005), 3)]
+        if detector in BUDGETED
+        else []
+    )
+    widen = [(start_q, float(m)) for m in np.round(np.arange(margin, MAX_MARGIN + 1e-9, 0.05), 3)]
+    return tighten + widen
+
+
 def _alerting_batches(peaks, limits: dict, detectors) -> set[str]:
     return {
         b for d in detectors for v in VARIABLES for b, p in peaks[d][v].items() if p > limits[d][v]
@@ -293,16 +345,17 @@ def _alerting_batches(peaks, limits: dict, detectors) -> set[str]:
 
 
 def calibration_alert_rate(reference: ReferenceProfile) -> tuple[int, int, float | None]:
-    """(approved batches that would alert on any detector under leave-one-out, approved
-    batches, false-alarm budget). The budget is a batch-level promise over all detectors
-    in use: each budgeted detector gets an equal share, and the others are set above every
-    approved batch's peak, so the union stays within the budget.
+    """(approved batches that would alert on any detector against limits set without
+    them, approved batches, false-alarm budget).
 
-    This is an in-sample (leave-one-out) rate on the approved batches; the rate on fresh
-    normal batches is measured separately on held-out batches."""
+    This nested leave-one-out count, over all detectors in use, is the calibration
+    estimate for new batches that the budget is set on.
+    It comes from the approved batches alone, so the rate on held-out normal batches is
+    reported beside it. Profiles saved before 0.6.0 only hold the in-sample count."""
     cal = reference.calibration
     budget = cal.get("config", {}).get("false_alarm_budget")
-    return len(cal.get("approved_batches_alerting", [])), len(reference.batch_ids), budget
+    hits = cal.get("nested_loo_alerting", cal.get("approved_batches_alerting", []))
+    return len(hits), len(reference.batch_ids), budget
 
 
 def fit_reference(
@@ -343,36 +396,58 @@ def fit_reference(
         if len(scales) >= 2:
             linked = {"signals": [v for v in signals if v in scales], "scales": scales}
     peaks = loo_peak_statistics(measurements, approved, config, control_loops, linked)
-    margin = config.calibration_margin
+    margins = {d: config.calibration_margin for d in DETECTORS}
+    nested: set[str] = set()
+    budget_met = None
     if config.false_alarm_budget is not None:
-        # Tighten each budgeted detector's limits step by step while the approved batches
-        # it alone would have alerted on stay within its share of the budget. The budget
-        # is a batch-level false-alarm rate, split equally between the budgeted detectors
-        # in use, so it does not grow with the number of variables or detectors.
-        budgeted = [d for d in BUDGETED if d in config.detectors]
-        allowed = config.false_alarm_budget * len(approved) / max(len(budgeted), 1)
-        for d in budgeted:
-            start = quantiles[d]
-            for q in np.round(np.arange(start, 0.795, -0.005), 3):
-                trial = {**quantiles, d: float(q)}
-                alerting = _alerting_batches(peaks, _limits(peaks, trial, defaults, margin), [d])
-                if len(alerting) > allowed:
-                    break
-                quantiles = trial
-    thresholds = _limits(peaks, quantiles, defaults, margin)
+        # The budget is a batch-level rate for *new* batches: any alert, on any detector
+        # in use. It is checked by nested leave-one-out (every approved batch against
+        # limits set without it); checking against limits that include the batch always
+        # passes at the worst batch and overstates how quiet the limits are on fresh
+        # batches. Every detector starts at its tightest setting; while too many approved
+        # batches would alert, the detector behind most of them is loosened one step.
+        # So the budget goes to the detectors that stay quiet on normal batches.
+        in_use = [d for d in DETECTORS if d in config.detectors]
+        # With few approved batches a small budget cannot be checked: below 1/n it would
+        # allow no approved batch to alert at all and push every limit out. At least one
+        # batch is allowed, so the effective budget is never below 1/n (recorded).
+        allowed = max(config.false_alarm_budget * len(approved), 1.0)
+        options = {d: _settings(d, quantiles[d], config.calibration_margin) for d in in_use}
+        step = dict.fromkeys(in_use, 0)
+        cache: dict[tuple[str, int], set[str]] = {}
+
+        def hits(d: str, i: int | None = None) -> set[str]:
+            key = (d, step[d] if i is None else i)
+            if key not in cache:
+                q, m = options[d][key[1]]
+                cache[key] = _nested_alerting(peaks, d, q, m, defaults[d])
+            return cache[key]
+
+        while True:
+            nested = set().union(*(hits(d) for d in in_use)) if in_use else set()
+            looser = [d for d in in_use if step[d] < len(options[d]) - 1 and hits(d)]
+            if len(nested) <= allowed or not looser:
+                break
+            step[max(looser, key=lambda d: len(hits(d)))] += 1
+        budget_met = len(nested) <= allowed  # False only if even the widest margins fail
+        for d in in_use:
+            quantiles[d], margins[d] = options[d][step[d]]
+    thresholds = _limits(peaks, quantiles, defaults, margins)
     alerting = _alerting_batches(peaks, thresholds, config.detectors)
     calibration = {
         "method": (
             "leave-one-out over approved batches; limit = max(default, margin * "
             "quantile of per-batch peak |statistic|)"
             + (
-                f"; budgeted detectors' quantiles chosen so at most {config.false_alarm_budget:.0%} "
-                "of approved batches would alert (budget split equally between them)"
+                f"; quantile and margin per detector chosen so that, by nested leave-one-out, "
+                f"at most {config.false_alarm_budget:.0%} of batches would alert on any "
+                "detector (the detector behind most alerts is loosened first)"
                 if config.false_alarm_budget is not None
                 else ""
             )
         ),
         "quantiles": quantiles,
+        "margins": margins,
         "default_limits": {k: round(v, 4) for k, v in defaults.items()},
         "loo_max_statistic": {
             d: {v: round(max(p.values()), 4) if p else 0.0 for v, p in vs.items()}
@@ -381,6 +456,15 @@ def fit_reference(
         # Approved batches that would have alerted under the frozen limits: the price
         # of tighter limits, recorded so reviewers can see it.
         "approved_batches_alerting": sorted(alerting),
+        # Approved batches that alert against limits set without them: the estimate of
+        # the rate on new normal batches that the budget is checked on.
+        "nested_loo_alerting": sorted(nested),
+        "budget_met": budget_met,
+        "effective_budget": (
+            max(config.false_alarm_budget, 1 / len(approved))
+            if config.false_alarm_budget is not None
+            else None
+        ),
         "config": asdict(config),
     }
     return build_reference(

@@ -1313,6 +1313,7 @@ def false_alarm_section():
     alerts = result.diagnosis.monitor_result.alerts
     held = per_batch(alerts, plain)
     k_cal, n_cal, budget = calibration_alert_rate(reference)
+    effective = reference.calibration.get("effective_budget") or budget or 0.0
     k_held = int(held["first_alert_any_h"].notna().sum())
     st.markdown("**False alarms**")
     c = st.columns(3)
@@ -1320,10 +1321,11 @@ def false_alarm_section():
         "Calibration: approved batches alerting",
         rate(k_cal, n_cal),
         help=(
-            "Leave-one-out over the approved reference batches, any detector, any variable. "
-            "The false-alarm budget"
+            "Each approved reference batch checked against limits set without it (nested "
+            "leave-one-out), any detector, any variable: an estimate of the rate on new "
+            "batches. The false-alarm budget"
             + (f" ({budget:.0%})" if budget is not None else "")
-            + " is set on this rate. It is in-sample, so it can look better than fresh batches."
+            + " is set on this rate."
         ),
     )
     c[1].metric(
@@ -1348,8 +1350,9 @@ def false_alarm_section():
         )
     budget_text = f"the {budget:.0%} budget" if budget is not None else "the budget"
     st.caption(
-        f"{budget_text.capitalize()} is a promise on the approved batches (leave-one-out, any "
-        f"detector): {k_cal} of {n_cal} would have alerted. The held-out rate comes from only "
+        f"{budget_text.capitalize()} is set on the approved batches, each checked against limits "
+        f"set without it, on any detector: {k_cal} of {n_cal} would have alerted. The held-out "
+        f"rate comes from only "
         f"{len(held)} normal batch{'es' if len(held) != 1 else ''} not used for calibration"
         + (
             f"; {len(varied)} further normal batch{'es' if len(varied) != 1 else ''} with "
@@ -1358,6 +1361,12 @@ def false_alarm_section():
             else ""
         )
         + ". With few batches the interval is wide: treat it as a check, not a measured rate."
+        + (
+            f" With only {n_cal} approved batches a budget below 1 in {n_cal} cannot be "
+            f"checked, so the limits allow about {effective:.0%}."
+            if budget is not None and effective > budget + 1e-9
+            else ""
+        )
         + (" Synthetic data: a software demonstration." if synthetic else "")
     )
 

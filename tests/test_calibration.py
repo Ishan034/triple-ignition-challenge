@@ -2,10 +2,16 @@
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from contamination.ingest import validate_measurements
-from contamination.monitor import DEFAULT_CONFIG, calibration_alert_rate, fit_reference
+from contamination.monitor import (
+    DEFAULT_CONFIG,
+    _held_out_exceed,
+    calibration_alert_rate,
+    fit_reference,
+)
 from contamination.synthetic import generate_dataset
 from contamination.value import ValueInputs, estimate
 
@@ -26,15 +32,33 @@ def test_max_calibration_lets_no_approved_batch_alert(data):
     assert ref.calibration["approved_batches_alerting"] == []
 
 
-def test_budget_tightens_limits_within_the_budget(data):
+def test_budget_is_checked_on_limits_set_without_each_batch(data):
+    # In-sample, a limit at the worst approved batch never alerts, so it says nothing
+    # about new batches. The budget is checked against limits set without each batch.
     m, ids = data
-    loose = fit_reference(m, ids, replace(DEFAULT_CONFIG, false_alarm_budget=None))
-    tight = fit_reference(m, ids, replace(DEFAULT_CONFIG, false_alarm_budget=0.1))
-    assert len(tight.calibration["approved_batches_alerting"]) <= 0.1 * len(ids)
-    assert tight.calibration["quantiles"]["robust_threshold"] <= 1.0
-    for v, limit in tight.thresholds["robust_threshold"].items():
-        assert limit <= loose.thresholds["robust_threshold"][v]
-    assert tight.thresholds["ewma"] == loose.thresholds["ewma"]  # trend detectors unchanged
+    ref = fit_reference(m, ids, replace(DEFAULT_CONFIG, false_alarm_budget=0.1))
+    cal = ref.calibration
+    assert cal["budget_met"] and len(cal["nested_loo_alerting"]) <= 0.1 * len(ids)
+    for d in DEFAULT_CONFIG.detectors:
+        assert cal["quantiles"][d] <= 1.0 and cal["margins"][d] >= DEFAULT_CONFIG.calibration_margin
+
+
+def test_small_reference_budget_is_never_below_one_batch(data):
+    # With 10 batches a 5% budget would allow no approved batch to alert at all.
+    m, ids = data
+    few = sorted(set(ids))[:10]
+    ref = fit_reference(m[m["batch_id"].isin(few)], few, DEFAULT_CONFIG)
+    assert ref.calibration["effective_budget"] == pytest.approx(0.1)
+    assert len(ref.calibration["nested_loo_alerting"]) <= 1
+
+
+def test_held_out_limit_matches_brute_force():
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        v = rng.gamma(2.0, size=int(rng.integers(3, 40)))
+        q, mg, default = rng.choice([1.0, 0.955, 0.8]), rng.choice([1.0, 1.1, 1.37]), 1.5
+        brute = [v[i] > max(default, mg * np.quantile(np.delete(v, i), q)) for i in range(len(v))]
+        assert (np.array(brute) == _held_out_exceed(v, q, mg, default)).all()
 
 
 @pytest.mark.parametrize("budget", [0.05, 0.2])

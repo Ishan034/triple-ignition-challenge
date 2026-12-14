@@ -38,7 +38,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-ALGORITHM_VERSION = "0.5.0"
+ALGORITHM_VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)

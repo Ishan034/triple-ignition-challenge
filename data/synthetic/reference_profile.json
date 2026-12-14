@@ -1,6 +1,6 @@
 {
-  "version": "49b9850ac941",
-  "created_at": "2026-12-13T16:04:16+00:00",
+  "version": "8e71c68534df",
+  "created_at": "2026-12-14T05:02:04+00:00",
   "batch_ids": [
     "B001",
     "B002",
@@ -48,11 +48,11 @@
   },
   "thresholds": {
     "robust_threshold": {
-      "ph": 4.1397,
-      "temperature": 4.0538,
-      "dissolved_oxygen": 7.2015,
-      "biomass_od600": 6.3231,
-      "enzyme_activity": 4.0,
+      "ph": 6.5025,
+      "temperature": 6.3065,
+      "dissolved_oxygen": 11.753,
+      "biomass_od600": 10.3788,
+      "enzyme_activity": 5.7175,
       "do2_mg_l": 4.0,
       "our": 4.0,
       "cer": 4.0,
@@ -68,11 +68,11 @@
       "cer_efp": 4.0
     },
     "ewma": {
-      "ph": 1.96,
-      "temperature": 2.2829,
-      "dissolved_oxygen": 5.454,
-      "biomass_od600": 3.479,
-      "enzyme_activity": 2.1562,
+      "ph": 2.851,
+      "temperature": 3.3206,
+      "dissolved_oxygen": 7.9331,
+      "biomass_od600": 5.0604,
+      "enzyme_activity": 3.1363,
       "do2_mg_l": 1.0,
       "our": 1.0,
       "cer": 1.0,
@@ -88,11 +88,11 @@
       "cer_efp": 1.0
     },
     "cusum": {
-      "ph": 15.0217,
-      "temperature": 51.9496,
-      "dissolved_oxygen": 69.6579,
-      "biomass_od600": 41.1252,
-      "enzyme_activity": 16.1264,
+      "ph": 26.6293,
+      "temperature": 92.0925,
+      "dissolved_oxygen": 123.4845,
+      "biomass_od600": 72.9037,
+      "enzyme_activity": 28.5876,
       "do2_mg_l": 5.0,
       "our": 5.0,
       "cer": 5.0,
@@ -169,14 +169,22 @@
     }
   },
   "calibration": {
-    "method": "leave-one-out over approved batches; limit = max(default, margin * quantile of per-batch peak |statistic|); budgeted detectors' quantiles chosen so at most 5% of approved batches would alert (budget split equally between them)",
+    "method": "leave-one-out over approved batches; limit = max(default, margin * quantile of per-batch peak |statistic|); quantile and margin per detector chosen so that, by nested leave-one-out, at most 5% of batches would alert on any detector (the detector behind most alerts is loosened first)",
     "quantiles": {
-      "robust_threshold": 0.995,
+      "robust_threshold": 1.0,
       "ewma": 1.0,
       "cusum": 1.0,
       "shift": 1.0,
       "linked_shift": 0.8,
       "loop_check": 1.0
+    },
+    "margins": {
+      "robust_threshold": 1.7,
+      "ewma": 1.6,
+      "cusum": 1.95,
+      "shift": 1.1,
+      "linked_shift": 1.1,
+      "loop_check": 1.1
     },
     "default_limits": {
       "robust_threshold": 4.0,
@@ -309,6 +317,11 @@
       }
     },
     "approved_batches_alerting": [],
+    "nested_loo_alerting": [
+      "B011"
+    ],
+    "budget_met": true,
+    "effective_budget": 0.05,
     "config": {
       "window_h": 1.0,
       "min_reference_batches": 5,
@@ -333,7 +346,7 @@
       "align": null,
       "small_reference_below": 15
     },
-    "fingerprint": "d0451d2bb97461d4"
+    "fingerprint": "0de11075a369105b"
   },
   "stats": [
     {

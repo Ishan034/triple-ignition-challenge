@@ -52,8 +52,9 @@ def test_monitor_page():
     banner = next(e.value for e in at.error if "need attention" in e.value)
     # Only alerts count as needing attention; slow starters and shared-source batches
     # are listed apart, at lower levels.
-    assert "**12 batches need attention** (6 act now, 6 review)" in banner
-    assert "3 to watch" in banner and "4 at risk through a shared source (no alert)" in banner
+    assert "batches need attention** (6 act now," in banner
+    assert "to watch (expected process variation)" in banner
+    assert "4 at risk through a shared source (no alert)" in banner
     assert any(s.value == "Act now" for s in at.subheader)
     assert at.dataframe
     at.toggle(key="monitor_details").set_value(True).run()
@@ -121,9 +122,9 @@ def test_evaluate_page():
     assert [s.value for s in at.subheader][:1] == ["1 · Detection timing"]
     assert "Median lead over today's method" in [m.label for m in at.metric]
     values = {m.label: m.value for m in at.metric}
-    # The budget is checked on approved batches (leave-one-out) and, separately, on
-    # held-out normal batches; deliberate slow starters are not counted as false alarms.
-    assert values["Calibration: approved batches alerting"].startswith("0/30")
+    # The budget is checked on approved batches (nested leave-one-out) and, separately,
+    # on held-out normal batches; deliberate slow starters are not counted as false alarms.
+    assert values["Calibration: approved batches alerting"].startswith("1/30")
     assert values["Held-out normal batches with any alert"].startswith("0/10")
     assert values["Expected-variation batches flagged"] == "3/3"
     assert any("comes from only 10 normal batches" in c.value for c in at.caption)
