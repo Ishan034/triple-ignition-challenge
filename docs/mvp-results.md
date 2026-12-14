@@ -85,7 +85,7 @@ themselves, and fresh normal batches alert more often:
 | IndPenSim held-out normal | 1/30 (1–17%) |
 
 On fresh synthetic batches the rate is about 10%, roughly twice the budget. The excess
-comes from EWMA and CUSUM (15 and 10 of the 21 batches), whose limits sit 10% above the
+comes from CUSUM and EWMA (15 and 10 of the 21 batches), whose limits sit 10% above the
 worst of 30 approved batches; single-reading alerts account for 11. Lowering the budget
 to 2.5% changed nothing (still 21/200), because the budgeted detectors are not the
 cause. Reducing it means loosening the EWMA/CUSUM margin, which delays detection, so it
