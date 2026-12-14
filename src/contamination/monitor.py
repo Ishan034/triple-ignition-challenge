@@ -292,6 +292,19 @@ def _alerting_batches(peaks, limits: dict, detectors) -> set[str]:
     }
 
 
+def calibration_alert_rate(reference: ReferenceProfile) -> tuple[int, int, float | None]:
+    """(approved batches that would alert on any detector under leave-one-out, approved
+    batches, false-alarm budget). The budget is a batch-level promise over all detectors
+    in use: each budgeted detector gets an equal share, and the others are set above every
+    approved batch's peak, so the union stays within the budget.
+
+    This is an in-sample (leave-one-out) rate on the approved batches; the rate on fresh
+    normal batches is measured separately on held-out batches."""
+    cal = reference.calibration
+    budget = cal.get("config", {}).get("false_alarm_budget")
+    return len(cal.get("approved_batches_alerting", [])), len(reference.batch_ids), budget
+
+
 def fit_reference(
     measurements: pd.DataFrame,
     approved_batch_ids,

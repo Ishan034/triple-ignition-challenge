@@ -5,17 +5,28 @@ Priorities order the review queue; they are not probabilities, and contamination
 evidence is kept apart from how abnormal a batch is:
 
 * ``act now``: contamination suspected from process evidence, or confirmed by a test.
-* ``review``: abnormal, with another leading explanation or contamination ruled out.
+* ``review``: abnormal, with another leading explanation (e.g. a measurement fault) or
+  contamination ruled out.
+* ``watch``: abnormal, but the leading explanation is expected process variation
+  (a late or slow start). Kept visible and re-assessed as data arrive, but not counted
+  as needing attention.
 * ``at risk``: no alert, but the batch used a resource that source tracing ranks as a
   lead (a strong or possible lead), so it shares a possible source with the cases.
 * ``no action``: within the reference profile and not linked to a lead.
+
+Only ``act now`` and ``review`` count as needing attention (:func:`headline`); ``watch``
+and ``at risk`` are reported separately so a slow starter or a batch that merely shares a
+lot with a case is not counted the same as an alert.
 """
 
 from __future__ import annotations
 
 import pandas as pd
 
-PRIORITIES = ("act now", "review", "at risk", "no action")
+PRIORITIES = ("act now", "review", "watch", "at risk", "no action")
+ATTENTION = ("act now", "review")
+# Leading explanations that describe normal variation of the process, not a problem.
+EXPECTED_VARIATION = ("Expected process variation",)
 LEAD_TIERS = ("strong lead", "possible lead")
 
 
@@ -38,6 +49,8 @@ def _priority(row, risk: list[str]) -> tuple[str, str]:
         return "act now", status
     if row["process_deviation"] not in ("within reference", "no data"):
         lead = row["leading_explanation"] or "unresolved"
+        if str(lead).startswith(EXPECTED_VARIATION):
+            return "watch", f"{row['process_deviation']}; leading: {lead}"
         return "review", f"{row['process_deviation']}; leading: {lead}"
     if risk:
         return "at risk", "used " + ", ".join(risk)
@@ -64,11 +77,24 @@ def triage(overview: pd.DataFrame, trace, actions: pd.DataFrame | None = None) -
 
 
 def headline(t: pd.DataFrame) -> tuple[int, str]:
-    """(number of batches needing attention, one-line breakdown)."""
+    """(number of batches needing attention, one-line breakdown).
+
+    Needing attention means ``act now`` or ``review``: an alert not explained as expected
+    variation. ``watch`` and ``at risk`` are lower levels; see :func:`lower_levels`."""
     counts = t["priority"].value_counts()
-    parts = [f"{counts[p]} {p}" for p in PRIORITIES[:3] if counts.get(p, 0)]
-    n = int(sum(counts.get(p, 0) for p in PRIORITIES[:3]))
-    return n, ", ".join(parts)
+    n = int(sum(counts.get(p, 0) for p in ATTENTION))
+    return n, ", ".join(f"{counts[p]} {p}" for p in ATTENTION if counts.get(p, 0))
+
+
+def lower_levels(t: pd.DataFrame) -> list[str]:
+    """Short phrases for the batches to watch and at risk, reported apart from alerts."""
+    counts = t["priority"].value_counts()
+    out = []
+    if counts.get("watch", 0):
+        out.append(f"{counts['watch']} to watch (expected process variation)")
+    if counts.get("at risk", 0):
+        out.append(f"{counts['at risk']} at risk through a shared source (no alert)")
+    return out
 
 
 def escalation_text(batch_id: str, report, plant_name: str = "", as_of_h=None) -> str:

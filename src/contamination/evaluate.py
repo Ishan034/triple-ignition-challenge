@@ -107,6 +107,20 @@ EXPECTED_HYPOTHESIS = {
 }
 
 
+def split_normal(outcomes: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Normal-category outcomes split into plain normal batches and deliberate process
+    variation (a scenario with its own expected explanation, e.g. a slow start).
+
+    The false-alarm rate is measured on the plain normal batches; variation batches are
+    reported apart, because flagging them for review with the right explanation is the
+    intended behaviour, not a false alarm."""
+    normal = outcomes[outcomes["category"] == "normal"]
+    if "scenario" not in normal:
+        return normal, normal.iloc[0:0]
+    varied = normal["scenario"].isin(EXPECTED_HYPOTHESIS)
+    return normal[~varied], normal[varied]
+
+
 def evaluate_diagnosis(
     diagnosis_tables: dict[str, pd.DataFrame], outcomes: pd.DataFrame
 ) -> pd.DataFrame:

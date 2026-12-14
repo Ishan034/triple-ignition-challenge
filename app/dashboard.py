@@ -58,7 +58,7 @@ try:
     import contamination
     from contamination import records
     from contamination.diagnosis import NOT_MEASURED, load_knowledge
-    from contamination.evaluate import per_batch
+    from contamination.evaluate import per_batch, split_normal
     from contamination.importer import (
         FILE_KINDS,
         GENEALOGY_COLUMNS,
@@ -74,7 +74,7 @@ try:
         suggest_variable,
     )
     from contamination.investigation import batch_resources, build_investigation_report
-    from contamination.monitor import DEFAULT_CONFIG
+    from contamination.monitor import DEFAULT_CONFIG, calibration_alert_rate
     from contamination.pipeline import (
         diagnose_batch_as_of,
         diagnosis_timeline,
@@ -87,7 +87,8 @@ try:
     from contamination.plant import load_plant
     from contamination.reference import batch_phase_shift
     from contamination.schema import INVESTIGATION_COLUMNS, OUTCOME_CATEGORIES, VARIABLES
-    from contamination.triage import at_risk, escalation_text, headline, triage
+    from contamination.triage import at_risk, escalation_text, headline, lower_levels, triage
+    from contamination.uncertainty import rate
     from contamination.value import ValueInputs, estimate
 
     contamination._src_stamp = SRC_STAMP
@@ -564,10 +565,17 @@ def genealogy_figure(trace) -> go.Figure:
 PRIORITY_COLOURS = {
     "act now": "background-color: rgba(235, 104, 52, 0.28)",
     "review": "background-color: rgba(236, 131, 90, 0.13)",
+    "watch": "background-color: rgba(214, 178, 42, 0.12)",
     "at risk": "background-color: rgba(42, 120, 214, 0.15)",
     "no action": "",
 }
-PRIORITY_ICONS = {"act now": "🔴", "review": "🟠", "at risk": "🔵", "no action": "⚪"}
+PRIORITY_ICONS = {
+    "act now": "🔴",
+    "review": "🟠",
+    "watch": "🟡",
+    "at risk": "🔵",
+    "no action": "⚪",
+}
 
 
 def actions() -> pd.DataFrame:
@@ -648,12 +656,16 @@ def page_monitor():
     acts = actions()
     n_open = int((acts["status"] == "open").sum()) if len(acts) else 0
     open_text = f" · {n_open} open action{'s' if n_open != 1 else ''}" if n_open else ""
+    lower = "".join(f" · {x}" for x in lower_levels(t))
     if n:
         verb = "needs" if n == 1 else "need"
         (st.error if (t["priority"] == "act now").any() else st.warning)(
-            f"**{n} batch{'es' if n != 1 else ''} {verb} attention**: {breakdown}{open_text}.",
+            f"**{n} batch{'es' if n != 1 else ''} {verb} attention** ({breakdown})"
+            f"{lower}{open_text}.",
             icon="🚨" if (t["priority"] == "act now").any() else "⚠️",
         )
+    elif lower:
+        st.info(f"**No batch needs attention**{lower}{open_text}.", icon="ℹ️")
     else:
         st.success(
             "No batch needs attention: every monitored batch stayed within the reference profile."
@@ -698,6 +710,15 @@ def page_monitor():
             )
         if len(urgent) > 6:
             st.caption(f"…and {len(urgent) - 6} more in the review queue below.")
+    watch = t[t["priority"] == "watch"]
+    if len(watch):
+        st.markdown(
+            f"🟡 **{len(watch)} batch{'es' if len(watch) != 1 else ''} to watch**: outside the "
+            "reference profile, but the leading explanation is expected process variation (a "
+            "late or slow start). Not counted as needing attention; re-assessed as data arrive: "
+            + ", ".join(watch["batch_id"].head(10))
+            + ("…" if len(watch) > 10 else "")
+        )
     risk = t[t["priority"] == "at risk"]
     if len(risk):
         st.markdown(
@@ -708,7 +729,11 @@ def page_monitor():
         )
 
     st.subheader("Review queue")
-    only = st.toggle("Only batches that need attention", value=True)
+    only = st.toggle(
+        "Hide batches with no action",
+        value=True,
+        help="Shows act now, review, watch and at risk.",
+    )
     table = truth_columns(t[t["priority"] != "no action"] if only else t)
     table = table.assign(priority=table["priority"].map(lambda p: f"{PRIORITY_ICONS[p]} {p}"))
     cols = ["batch_id", "priority", "why", "next_check", "first_alert_h"]
@@ -1281,6 +1306,62 @@ def campaign_timing() -> pd.DataFrame | None:
     return pb[pb["category"] != "normal"]
 
 
+def false_alarm_section():
+    """The false-alarm budget (calibration) next to the rate on held-out normal batches."""
+    o = campaign.outcomes[campaign.outcomes["batch_id"].isin(campaign.monitored_ids)]
+    plain, varied = split_normal(o)
+    alerts = result.diagnosis.monitor_result.alerts
+    held = per_batch(alerts, plain)
+    k_cal, n_cal, budget = calibration_alert_rate(reference)
+    k_held = int(held["first_alert_any_h"].notna().sum())
+    st.markdown("**False alarms**")
+    c = st.columns(3)
+    c[0].metric(
+        "Calibration: approved batches alerting",
+        rate(k_cal, n_cal),
+        help=(
+            "Leave-one-out over the approved reference batches, any detector, any variable. "
+            "The false-alarm budget"
+            + (f" ({budget:.0%})" if budget is not None else "")
+            + " is set on this rate. It is in-sample, so it can look better than fresh batches."
+        ),
+    )
+    c[1].metric(
+        "Held-out normal batches with any alert",
+        rate(k_held, len(held)),
+        help=(
+            "Normal batches that were not used to build the reference, scored like new "
+            "batches. This is the honest false-alarm rate; the interval is wide because "
+            "the count is small."
+        ),
+    )
+    if len(varied):
+        flagged = per_batch(alerts, varied)
+        c[2].metric(
+            "Expected-variation batches flagged",
+            f"{int(flagged['first_alert_any_h'].notna().sum())}/{len(flagged)}",
+            help=(
+                "Normal batches with deliberate process variation (e.g. a slow start). "
+                "Flagging them with the right explanation is intended, so they are not "
+                "counted as false alarms; triage puts them on *watch*, not *needs attention*."
+            ),
+        )
+    budget_text = f"the {budget:.0%} budget" if budget is not None else "the budget"
+    st.caption(
+        f"{budget_text.capitalize()} is a promise on the approved batches (leave-one-out, any "
+        f"detector): {k_cal} of {n_cal} would have alerted. The held-out rate comes from only "
+        f"{len(held)} normal batch{'es' if len(held) != 1 else ''} not used for calibration"
+        + (
+            f"; {len(varied)} further normal batch{'es' if len(varied) != 1 else ''} with "
+            "deliberate process variation (e.g. slow growth) are shown apart"
+            if len(varied)
+            else ""
+        )
+        + ". With few batches the interval is wide: treat it as a check, not a measured rate."
+        + (" Synthetic data: a software demonstration." if synthetic else "")
+    )
+
+
 def page_timing():
     st.subheader("1 · Detection timing")
     st.write(
@@ -1295,18 +1376,13 @@ def page_timing():
             "noticed). Ask for these with the batch records: see the data request."
         )
         return
-    o = campaign.outcomes[campaign.outcomes["batch_id"].isin(campaign.monitored_ids)]
-    normal = per_batch(result.diagnosis.monitor_result.alerts, o[o["category"] == "normal"])
     cont = pb[pb["category"] == "contamination"]
-    c = st.columns(4)
+    c = st.columns(3)
     c[0].metric("Problem batches caught", f"{int(pb['flagged'].sum())}/{len(pb)}")
     c[1].metric("Median onset → first alert", f"{pb['onset_to_alert_h'].median():.1f} h")
     lead = cont["lead_time_vs_reference_h"].median() if len(cont) else np.nan
     c[2].metric("Median lead over today's method", "n/a" if np.isnan(lead) else f"{lead:.1f} h")
-    c[3].metric(
-        "Normal batches with any alert",
-        f"{int(normal['first_alert_any_h'].notna().sum())}/{len(normal)}",
-    )
+    false_alarm_section()
     order = pb.sort_values("onset_to_alert_h")
     fig = go.Figure()
     fig.add_trace(

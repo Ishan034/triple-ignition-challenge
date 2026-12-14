@@ -7,7 +7,15 @@ import pytest
 
 from contamination.monitor import DEFAULT_CONFIG
 from contamination.pipeline import fit_cached, load_campaign, run_campaign
-from contamination.triage import PRIORITIES, at_risk, escalation_text, headline, triage
+from contamination.triage import (
+    ATTENTION,
+    PRIORITIES,
+    at_risk,
+    escalation_text,
+    headline,
+    lower_levels,
+    triage,
+)
 
 pytestmark = pytest.mark.skipif(
     not Path("data/synthetic/measurements.csv").exists(), reason="synthetic data not generated"
@@ -28,7 +36,21 @@ def test_priorities_follow_contamination_evidence_first(campaign_result):
     assert len(act) and act["status"].str.startswith("contamination").all()
     assert not t.loc[t["priority"] == "review", "status"].str.contains("suspected").any()
     n, text = headline(t)
-    assert n == int((t["priority"] != "no action").sum()) and "act now" in text
+    assert n == int(t["priority"].isin(ATTENTION).sum()) and "act now" in text
+
+
+def test_expected_variation_is_watched_not_counted(campaign_result):
+    camp, res = campaign_result
+    t = triage(res.overview(camp), res.trace)
+    watch = t[t["priority"] == "watch"]
+    assert len(watch) and watch["leading_explanation"].str.startswith("Expected").all()
+    attention = t[t["priority"].isin(ATTENTION)]
+    assert not attention["leading_explanation"].str.startswith("Expected").any()
+    # Slow starters and batches that only share a source are reported apart from alerts.
+    n, _ = headline(t)
+    assert n == len(attention)
+    assert any("to watch" in x for x in lower_levels(t))
+    assert any("at risk" in x for x in lower_levels(t))
 
 
 def test_at_risk_batches_used_a_lead_and_are_not_cases(campaign_result):

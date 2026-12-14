@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from contamination.ingest import validate_measurements
-from contamination.monitor import DEFAULT_CONFIG, fit_reference
+from contamination.monitor import DEFAULT_CONFIG, calibration_alert_rate, fit_reference
 from contamination.synthetic import generate_dataset
 from contamination.value import ValueInputs, estimate
 
@@ -35,6 +35,17 @@ def test_budget_tightens_limits_within_the_budget(data):
     for v, limit in tight.thresholds["robust_threshold"].items():
         assert limit <= loose.thresholds["robust_threshold"][v]
     assert tight.thresholds["ewma"] == loose.thresholds["ewma"]  # trend detectors unchanged
+
+
+@pytest.mark.parametrize("budget", [0.05, 0.2])
+def test_budget_holds_for_any_alert_across_all_detectors(data, budget):
+    # The budget is per batch over every detector in use, not per detector: with several
+    # detectors the chance that any one fires must not add up past the budget.
+    m, ids = data
+    ref = fit_reference(m, ids, replace(DEFAULT_CONFIG, false_alarm_budget=budget))
+    k, n, b = calibration_alert_rate(ref)
+    assert n == len(set(ids)) and b == budget
+    assert k <= budget * n
 
 
 def test_value_estimate_is_plain_arithmetic():
