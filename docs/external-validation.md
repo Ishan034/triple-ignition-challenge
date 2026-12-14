@@ -179,6 +179,13 @@ figures here are from before the linked-signal detector (section 5b) was added.
 | Synthetic, seeds 11–30 | Ours (pH, temperature, DO) | 75/260 (24–35%) | 120/120 contaminations | 7.7 h |
 | Synthetic, seeds 11–30 | PCA T²/SPE | 69/260 (22–32%) | 120/120 contaminations | 7.7 h |
 
+The synthetic "normal batches flagged" column counts every normal-category batch,
+including 60 deliberate slow-growth batches (3 per seed) that are meant to be flagged
+for review with the explanation *expected process variation*. With the current version
+(0.5.0, default 5% budget), seeds 11–30 split as: plain normal batches **21/200
+(7–16%)** flagged, slow-growth batches 60/60. See *False alarms on fresh batches* in
+`docs/mvp-results.md`.
+
 PCA missed both base-pump faults and one cooling fault, and on the synthetic data it
 matched our detectors. It does not say which variable moved or why without a further
 contribution analysis. So there is no case for the more complex method on this evidence.

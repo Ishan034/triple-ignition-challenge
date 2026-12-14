@@ -68,6 +68,36 @@ stay at the worst batch, because tightening them raised false alarms on IndPenSi
 budget was chosen while looking at the synthetic tuning seeds (1–10) and both external
 datasets, so it is not an unseen result (see `docs/external-validation.md`).
 
+### False alarms on fresh batches: the budget is an in-sample promise
+
+The budget is per batch over **every detector in use**, not per detector: the budgeted
+detectors (single readings, linked shift) share it equally and EWMA/CUSUM sit above the
+worst approved batch, so the chance of *any* alert does not add up past it (tested in
+`tests/test_calibration.py`). But it is measured leave-one-out on the approved batches
+themselves, and fresh normal batches alert more often:
+
+| Synthetic, default 5% budget (v0.5.0) | Normal batches with any alert |
+|---|---|
+| Approved batches, leave-one-out (demo seed) | 0/30 (0–11%) |
+| Held-out plain normal, demo seed | 0/10 (0–28%) |
+| Held-out plain normal, seeds 11–30 | **21/200 (7–16%)** |
+| Held-out slow-growth (deliberate variation), seeds 11–30 | 60/60: intended, shown as *watch* |
+| IndPenSim held-out normal | 1/30 (1–17%) |
+
+On fresh synthetic batches the rate is about 10%, roughly twice the budget. The excess
+comes from EWMA and CUSUM (15 and 10 of the 21 batches), whose limits sit 10% above the
+worst of 30 approved batches; single-reading alerts account for 11. Lowering the budget
+to 2.5% changed nothing (still 21/200), because the budgeted detectors are not the
+cause. Reducing it means loosening the EWMA/CUSUM margin, which delays detection, so it
+needs its own evaluation before it changes. Until then the dashboard shows the
+calibration rate and the held-out rate side by side, with the number of batches behind
+each. SYNTHETIC DATA: a software demonstration, not real-world performance.
+
+The 3 "normal" batches alerting on the demo (3/13) are the simulated slow starters; the
+dashboard now puts them on *watch* and counts them apart from false alarms. "Needs
+attention" counts only *act now* and *review*; batches *at risk* through a shared source
+have no alert and are also listed apart.
+
 ## Layer 5: diagnosis (process evidence only, seeds 11–30)
 
 The leading explanation is compared with the simulated scenario at several review times,
