@@ -25,6 +25,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
+from .brand import LOGO_PRINT, NAME
 from .detectors import ALGORITHM_VERSION
 from .plots import ALERT, BAND, GRID, INK, INK_2, OBSERVED, SURFACE, _break_gaps
 from .reference import batch_phase_shift
@@ -550,12 +551,17 @@ def _render_pdf(rep: InvestigationReport) -> bytes:
         pdf.cell(
             0,
             5,
-            f"Batch {rep.batch_id} · draft for scientist review · page {pdf.page_no()}/{{nb}}",
+            f"{NAME} · batch {rep.batch_id} · draft for scientist review · "
+            f"page {pdf.page_no()}/{{nb}}",
             align="C",
         )
 
     pdf.footer = footer
     pdf.add_page()
+    if LOGO_PRINT.exists():  # brand mark top right of the first page
+        logo_w = 26
+        pdf.image(str(LOGO_PRINT), x=pdf.w - pdf.r_margin - logo_w, y=8, w=logo_w)
+        pdf.set_y(max(pdf.get_y(), 8 + logo_w * 687 / 800 + 2))
     w = pdf.epw
     ink = (20, 20, 20)
     for b in rep.blocks:

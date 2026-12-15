@@ -1,6 +1,8 @@
+<p align="center"><img src="src/contamination/assets/tracepoint-logo.png" alt="Tracepoint: from anomaly to source" width="260"></p>
+
 # Triple Ignition Challenge
 
-A contamination monitoring and diagnosis system for **MaverickX**, an enzyme company, to help address contamination in its enzyme production.
+**Tracepoint** is a contamination monitoring and diagnosis system for **MaverickX**, an enzyme company, to help address contamination in its enzyme production.
 
 ## Goal
 

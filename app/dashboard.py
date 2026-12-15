@@ -56,7 +56,7 @@ try:
         st.cache_data.clear()
 
     import contamination
-    from contamination import records
+    from contamination import brand, records
     from contamination.diagnosis import NOT_MEASURED, load_knowledge
     from contamination.evaluate import per_batch, split_normal
     from contamination.importer import (
@@ -130,7 +130,11 @@ BANNERS = {
     ),
 }
 
-st.set_page_config(page_title="Contamination investigation", page_icon="🧫", layout="wide")
+st.set_page_config(
+    page_title=f"{brand.NAME} · contamination investigation",
+    page_icon=str(brand.MARK),
+    layout="wide",
+)
 
 
 # --------------------------------------------------------------------------- data
@@ -263,7 +267,8 @@ st.session_state.setdefault("step", STEPS[0])
 st.session_state.setdefault("setup", None)
 
 with st.sidebar:
-    st.title("🧫 Contamination investigation")
+    st.image(str(brand.LOGO), width=200)
+    st.caption("Contamination detection and diagnosis for enzyme production")
     st.radio(
         "Workflow",
         STEPS,

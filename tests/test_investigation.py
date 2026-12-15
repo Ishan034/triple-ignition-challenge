@@ -83,3 +83,13 @@ def test_batch_record_reports_only_genealogy_fields():
     fields = batch_resources(campaign.batches, "P091", campaign.kb)
     assert "fault" not in " ".join(fields.values()).lower()
     assert all(v != "not recorded" for v in fields.values())
+
+
+def test_brand_assets_ship_with_the_package():
+    from PIL import Image
+
+    from contamination import brand
+
+    for path in (brand.LOGO, brand.LOGO_MONO, brand.LOGO_PRINT, brand.MARK):
+        assert path.exists()
+        Image.open(path).verify()
